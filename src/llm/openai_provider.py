@@ -43,6 +43,10 @@ class OpenAIProvider:
             raise
         return resp.choices[0].message.content or ""
 
+    @property
+    def embed_signature(self) -> str:
+        return f"openai:{settings.embed_model('openai')}"
+
     async def embed_many(self, texts: list[str]) -> list[list[float]]:
         model = settings.embed_model("openai")
         out: list[list[float]] = []

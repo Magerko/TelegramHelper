@@ -77,7 +77,9 @@ async def hybrid_search(
     if provider is not None:
         try:
             vec = await provider.embed(query)
-            for h in await vector_store.search(user_id=owner.id, embedding=vec, limit=pool):
+            for h in await vector_store.search(
+                user_id=owner.id, embedding=vec, limit=pool, signature=getattr(provider, "embed_signature", None),
+            ):
                 vec_text[(h.peer_id, h.message_id)] = (h.text, h.peer_name)
             rankings["vector"] = list(vec_text)
         except Exception as exc:

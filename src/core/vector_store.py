@@ -22,6 +22,7 @@ COLLECTION = "messages"
 # v2 uses uuid5(user, peer, message).
 INDEX_SCHEMA_VERSION = 2
 _META_KEY = "vector_index_schema"
+_SIGNATURE_KEY = "embedding_signature"  # "provider:model[:dim]" the stored vectors were made with
 
 _POINT_NS = uuid.UUID("6f1b6c1e-3d0e-4d55-9a53-5f0c0a3a7d11")
 
@@ -57,6 +58,7 @@ class VectorStore:
         self._client_instance = client
         self._lock = asyncio.Lock()
         self._dim: int | None = None
+        self._signature: str | None = None
 
     @property
     def _client(self) -> QdrantClient:
@@ -100,26 +102,33 @@ class VectorStore:
                     logger.warning("Qdrant collection missing: %d messages queued for re-embedding", n)
             self._dim = dim
 
-    async def _ensure_collection(self, dim: int) -> None:
-        if self._dim == dim:
+    async def _ensure_collection(self, dim: int, signature: str | None = None) -> None:
+        if self._dim == dim and (signature is None or signature == self._signature):
             return
         async with self._lock:
-            if self._dim == dim:
-                return
             actual = await asyncio.to_thread(self._collection_dim)
-            if actual != dim:
+            stored = await get_meta(_SIGNATURE_KEY)
+            # different model, same size: the vectors are not comparable, so the index has to be rebuilt too
+            model_changed = bool(signature and stored and stored != signature)
+            if actual != dim or model_changed:
                 if actual is not None:
-                    logger.warning("Recreating Qdrant collection %s: dim %d -> %d", COLLECTION, actual, dim)
+                    logger.warning(
+                        "Recreating Qdrant collection %s: dim %s -> %d, embedding model %s -> %s",
+                        COLLECTION, actual, dim, stored, signature,
+                    )
                     await asyncio.to_thread(self._client.delete_collection, COLLECTION)
                 await asyncio.to_thread(self._create, dim)
                 # flags describe the old collection; without this /index would skip everything
                 await reset_indexed_flags()
+            if signature and stored != signature:
+                await set_meta(_SIGNATURE_KEY, signature)
             self._dim = dim
+            self._signature = signature or stored
 
-    async def upsert_many(self, points: list[VectorPoint]) -> None:
+    async def upsert_many(self, points: list[VectorPoint], signature: str | None = None) -> None:
         if not points:
             return
-        await self._ensure_collection(len(points[0].embedding))
+        await self._ensure_collection(len(points[0].embedding), signature)
         structs = [
             qmodels.PointStruct(
                 id=point_id(p.user_id, p.peer_id, p.message_id),
@@ -157,7 +166,12 @@ class VectorStore:
         embedding: list[float],
         limit: int = 10,
         peer_id: int | None = None,
+        signature: str | None = None,
     ) -> list[VectorHit]:
+        if signature is not None:
+            stored = await get_meta(_SIGNATURE_KEY)
+            if stored is not None and stored != signature:
+                return []  # the index was built by another embedding model and is not comparable
         dim = self._dim
         if dim is None:
             dim = await asyncio.to_thread(self._collection_dim)

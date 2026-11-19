@@ -1,6 +1,7 @@
 import asyncio
 
 from google import genai
+from google.genai import types as genai_types
 from google.genai import errors as genai_errors
 
 from src.config import settings
@@ -67,16 +68,21 @@ class GeminiProvider:
                 raise ModelUnavailableError("gemini", model, settings.chat_model_env("gemini", heavy)) from exc
             raise
 
+    @property
+    def embed_signature(self) -> str:
+        return f"gemini:{settings.embed_model('gemini')}:{settings.gemini_embed_dim}"
+
     async def embed_many(self, texts: list[str]) -> list[list[float]]:
         model = settings.embed_model("gemini")
+        config = genai_types.EmbedContentConfig(output_dimensionality=settings.gemini_embed_dim)
 
         def _batch(chunk: list[str]) -> list[list[float]]:
-            resp = self._client.models.embed_content(model=model, contents=chunk)
+            resp = self._client.models.embed_content(model=model, contents=chunk, config=config)
             vectors = [list(e.values) for e in resp.embeddings]
             if len(vectors) != len(chunk):
                 # some models fold a list of strings into one aggregated embedding; ask one by one then
                 vectors = [
-                    list(self._client.models.embed_content(model=model, contents=t).embeddings[0].values)
+                    list(self._client.models.embed_content(model=model, contents=t, config=config).embeddings[0].values)
                     for t in chunk
                 ]
             return vectors

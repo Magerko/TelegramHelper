@@ -59,7 +59,7 @@ async def index_chat(
             if len(vectors) != len(todo):
                 logger.error("provider returned %d vectors for %d texts", len(vectors), len(todo))
                 break
-            await vector_store.upsert_many([
+            await vector_store.upsert_many(signature=getattr(provider, "embed_signature", None), points=[
                 VectorPoint(
                     user_id=user.id,
                     peer_id=contact.peer_id,

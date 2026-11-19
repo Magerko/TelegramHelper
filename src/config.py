@@ -13,7 +13,9 @@ class LLMDefaults:
     #   OpenAI: gpt-5-mini is scheduled to shut down on 2026-12-11, replacement gpt-6.1-terra
     #           https://developers.openai.com/api/docs/deprecations
     #   Gemini: text-embedding-004 was shut down on 2026-01-14 (https://aistudio.google.com/docs/deprecations);
-    #           gemini-embedding-001 is the text-only successor (https://aistudio.google.com/docs/embeddings)
+    #           the documented replacement is gemini-embedding-2 (multimodal, needs task prefixes in the text);
+    #           gemini-embedding-001 is the text-only model that "remains available" and is used here
+    #           (https://aistudio.google.com/docs/embeddings)
     OPENAI_CHAT_LIGHT = "gpt-6.1-terra"
     OPENAI_CHAT_HEAVY = "gpt-5.5"
     OPENAI_EMBED = "text-embedding-3-small"
@@ -42,6 +44,8 @@ class Settings(BaseSettings):
     gemini_chat_light: str = LLMDefaults.GEMINI_CHAT_LIGHT
     gemini_chat_heavy: str = LLMDefaults.GEMINI_CHAT_HEAVY
     gemini_embed: str = LLMDefaults.GEMINI_EMBED
+    # the API default is 3072; 768 is a documented size and needs a quarter of the memory in Qdrant
+    gemini_embed_dim: int = 768
 
     def chat_model(self, provider: str, heavy: bool) -> str:
         return getattr(self, f"{provider}_chat_{'heavy' if heavy else 'light'}")
