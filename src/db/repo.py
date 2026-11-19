@@ -2,7 +2,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import select, text as sql_text
+from sqlalchemy import func, select, text as sql_text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -218,9 +218,10 @@ async def upsert_message(
         index_elements=["user_id", "peer_id", "message_id"],
         set_={
             "text": stmt.excluded.text,
-            "transcript": stmt.excluded.transcript,
-            "extracted_text": stmt.excluded.extracted_text,
-            "media_path": stmt.excluded.media_path,
+            # a re-read without transcription must not wipe an existing transcript (or the "" marker)
+            "transcript": func.coalesce(stmt.excluded.transcript, Message.transcript),
+            "extracted_text": func.coalesce(stmt.excluded.extracted_text, Message.extracted_text),
+            "media_path": func.coalesce(stmt.excluded.media_path, Message.media_path),
             "kind": stmt.excluded.kind,
             "sender_name": stmt.excluded.sender_name,
         },

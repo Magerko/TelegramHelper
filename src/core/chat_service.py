@@ -8,7 +8,14 @@ from telethon.tl.custom import Message as TgMessage
 from sqlalchemy import select
 
 from src.config import settings as app_settings
-from src.core.documents import extract_text, is_supported
+from src.core.documents import extract_text
+from src.core.media_safety import (
+    TRANSCRIBED_KINDS,
+    document_suffix,
+    media_suffix,
+    media_target,
+    too_big,
+)
 from src.core.transcription import transcription_service
 from src.db.models import Message, User, UserSettings
 from src.db.repo import (
@@ -32,6 +39,8 @@ def _media_dir(owner_telegram_id: int) -> Path:
 def _classify(msg: TgMessage) -> str:
     if msg.voice:
         return "voice"
+    if getattr(msg, "video_note", None):
+        return "video_note"
     if msg.audio:
         return "audio"
     if msg.document:
@@ -62,6 +71,49 @@ async def _sender_label(msg: TgMessage) -> str | None:
     return getattr(sender, "username", None) or str(sender.id)
 
 
+async def _has_transcript(owner_id: int, peer_id: int, message_id: int) -> bool:
+    """True when a transcript (or the "" marker of a failed attempt) is already stored."""
+    async with get_session() as session:
+        result = await session.execute(
+            select(Message.transcript).where(
+                Message.user_id == owner_id, Message.peer_id == peer_id, Message.message_id == message_id,
+            )
+        )
+        row = result.first()
+        return row is not None and row[0] is not None
+
+
+async def _transcribe_media(
+    msg: TgMessage,
+    kind: str,
+    peer_id: int,
+    media_root: Path,
+    *,
+    openai_key: str | None,
+    mode: str,
+) -> str:
+    """Returns the transcript, or "" when the message cannot or should not be transcribed.
+    "" is stored so that the same file is not downloaded again on every request."""
+    file = getattr(msg, "file", None)
+    if too_big(kind, getattr(file, "size", None), getattr(file, "duration", None)):
+        logger.info("skipping transcription of message %s: too big or too long", msg.id)
+        return ""
+    target = None
+    try:
+        target = media_target(media_root, peer_id, msg.id, media_suffix(kind))
+        await msg.download_media(file=str(target))
+        file_id = str(getattr(file, "id", None) or f"{peer_id}:{msg.id}")
+        return (await transcription_service.transcribe(
+            target, file_id=file_id, mode=mode, openai_key=openai_key,
+        )) or ""
+    except Exception:
+        logger.exception("transcription failed for msg %s", msg.id)
+        return ""
+    finally:
+        if target is not None:
+            target.unlink(missing_ok=True)
+
+
 async def _process_one(
     client: TelegramClient,
     owner: User,
@@ -79,33 +131,25 @@ async def _process_one(
     text = msg.text or msg.message or None
     transcript: str | None = None
     extracted: str | None = None
-    media_path: str | None = None
 
-    if kind in {"voice", "audio"} and transcribe:
-        try:
-            target = media_root / f"{peer_id}_{msg.id}.ogg"
-            await msg.download_media(file=str(target))
-            media_path = str(target)
-            file_id = str(getattr(msg.file, "id", None) or f"{peer_id}:{msg.id}")
-            transcript = await transcription_service.transcribe(
-                target,
-                file_id=file_id,
-                mode=transcription_mode,
-                openai_key=openai_key,
-            )
-        except Exception:
-            logger.exception("transcription failed for msg %s", msg.id)
+    if kind in TRANSCRIBED_KINDS and transcribe and not await _has_transcript(owner.id, peer_id, msg.id):
+        transcript = await _transcribe_media(
+            msg, kind, peer_id, media_root, openai_key=openai_key, mode=transcription_mode,
+        )
 
     elif kind == "document" and parse_docs:
-        filename = getattr(msg.file, "name", None) or f"{msg.id}.bin"
-        if is_supported(filename):
+        suffix = document_suffix(getattr(msg.file, "name", None))
+        if suffix and not too_big(kind, getattr(msg.file, "size", None), None):
+            target = None
             try:
-                target = media_root / f"{peer_id}_{msg.id}_{filename}"
+                target = media_target(media_root, peer_id, msg.id, suffix)
                 await msg.download_media(file=str(target))
-                media_path = str(target)
                 extracted = await extract_text(target)
             except Exception:
                 logger.exception("doc parse failed for msg %s", msg.id)
+            finally:
+                if target is not None:
+                    target.unlink(missing_ok=True)
 
     async with get_session() as session:
         await upsert_message(
@@ -120,7 +164,7 @@ async def _process_one(
             kind=kind,
             text=text,
             transcript=transcript,
-            media_path=media_path,
+            media_path=None,
             extracted_text=extracted,
         )
 
@@ -217,7 +261,7 @@ async def _backfill_transcripts(
             .where(
                 Message.user_id == owner_id,
                 Message.peer_id == peer_id,
-                Message.kind.in_(("voice", "audio")),
+                Message.kind.in_(TRANSCRIBED_KINDS),
                 Message.transcript.is_(None),
             )
             .order_by(Message.date.desc())
@@ -231,23 +275,14 @@ async def _backfill_transcripts(
     for m in pending:
         try:
             tg_msg = await client.get_messages(peer_id, ids=m.message_id)
-            if tg_msg is None:
-                continue
-            target = media_root / f"{peer_id}_{m.message_id}.ogg"
-            await tg_msg.download_media(file=str(target))
-            file_id = str(getattr(tg_msg.file, "id", None) or f"{peer_id}:{m.message_id}")
-            transcript = await transcription_service.transcribe(
-                target,
-                file_id=file_id,
-                mode=transcription_mode,
-                openai_key=openai_key,
-            )
         except Exception:
-            logger.exception("backfill transcript failed for msg %s in peer %s", m.message_id, peer_id)
+            logger.exception("backfill: could not fetch msg %s in peer %s", m.message_id, peer_id)
             continue
-
-        if not transcript:
+        if tg_msg is None:
             continue
+        transcript = await _transcribe_media(
+            tg_msg, m.kind, peer_id, media_root, openai_key=openai_key, mode=transcription_mode,
+        )
         async with get_session() as session:
             await upsert_message(
                 session,
@@ -256,7 +291,7 @@ async def _backfill_transcripts(
                 is_outgoing=m.is_outgoing, date=m.date,
                 kind=m.kind, text=m.text,
                 transcript=transcript,
-                media_path=str(target) if 'target' in locals() else m.media_path,
+                media_path=None,
                 extracted_text=m.extracted_text,
             )
 
