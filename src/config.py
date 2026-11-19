@@ -7,6 +7,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
+# Network calls to providers must never hang a handler forever.
+LLM_TIMEOUT_SECONDS = 90
+WHISPER_API_TIMEOUT_SECONDS = 180
+LOCAL_TRANSCRIBE_TIMEOUT_SECONDS = 600
+
+
 class LLMDefaults:
     # Defaults only; every one can be overridden from .env (see Settings below).
     # Checked against the provider docs in 2026-11:

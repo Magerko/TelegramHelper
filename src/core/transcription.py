@@ -2,6 +2,7 @@ import asyncio
 import logging
 from pathlib import Path
 
+from src.config import LOCAL_TRANSCRIBE_TIMEOUT_SECONDS, WHISPER_API_TIMEOUT_SECONDS
 from src.db.repo import cache_transcript, get_cached_transcript
 from src.db.session import get_session
 
@@ -37,12 +38,12 @@ class TranscriptionService:
             segments, _info = model.transcribe(str(path), language=language)
             return " ".join(seg.text.strip() for seg in segments).strip()
 
-        return await asyncio.to_thread(_run)
+        return await asyncio.wait_for(asyncio.to_thread(_run), timeout=LOCAL_TRANSCRIBE_TIMEOUT_SECONDS)
 
     async def _transcribe_api(self, path: Path, openai_key: str, language: str | None) -> str:
         from openai import AsyncOpenAI
 
-        client = AsyncOpenAI(api_key=openai_key)
+        client = AsyncOpenAI(api_key=openai_key, timeout=WHISPER_API_TIMEOUT_SECONDS, max_retries=1)
         with path.open("rb") as f:
             resp = await client.audio.transcriptions.create(
                 model="whisper-1",

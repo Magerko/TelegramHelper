@@ -4,7 +4,7 @@ from google import genai
 from google.genai import types as genai_types
 from google.genai import errors as genai_errors
 
-from src.config import settings
+from src.config import LLM_TIMEOUT_SECONDS, settings
 from src.llm.base import ChatMessage
 from src.llm.errors import ModelUnavailableError
 
@@ -35,7 +35,10 @@ class GeminiProvider:
     name = "gemini"
 
     def __init__(self, api_key: str) -> None:
-        self._client = genai.Client(api_key=api_key)
+        self._client = genai.Client(
+            api_key=api_key,
+            http_options=genai_types.HttpOptions(timeout=LLM_TIMEOUT_SECONDS * 1000),  # milliseconds
+        )
 
     async def validate_key(self) -> bool:
         def _check() -> bool:

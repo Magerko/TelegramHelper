@@ -1,7 +1,7 @@
 import openai
 from openai import AsyncOpenAI
 
-from src.config import settings
+from src.config import LLM_TIMEOUT_SECONDS, settings
 from src.llm.base import ChatMessage
 from src.llm.errors import ModelUnavailableError
 
@@ -15,7 +15,7 @@ class OpenAIProvider:
     name = "openai"
 
     def __init__(self, api_key: str) -> None:
-        self._client = AsyncOpenAI(api_key=api_key)
+        self._client = AsyncOpenAI(api_key=api_key, timeout=LLM_TIMEOUT_SECONDS, max_retries=2)
 
     async def validate_key(self) -> bool:
         try:
