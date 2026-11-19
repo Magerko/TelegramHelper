@@ -5,9 +5,9 @@ from unittest.mock import AsyncMock
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.fsm.storage.memory import MemoryStorage
-from telethon.errors import SessionPasswordNeededError
+from telethon.errors import PasswordHashInvalidError, SessionPasswordNeededError
 
-from src.bot.handlers.login import cb_method_qr
+from src.bot.handlers.login import cb_method_qr, step_2fa
 from src.bot.qr import render_qr_png
 from src.bot.states import LoginStates
 from src.db.repo import get_or_create_user, load_telegram_session
@@ -108,3 +108,21 @@ async def test_qr_login_moves_to_password_step_when_2fa_is_enabled(db):
     assert await state.get_state() == LoginStates.password_2fa.state
     assert manager.get_pending(1) is not None  # kept for the password step
     assert manager.registered == []
+    callback.message.answer_photo.return_value.delete.assert_awaited()  # the scanned QR is removed
+
+
+async def test_a_wrong_2fa_password_is_deleted_from_the_chat_too():
+    class Client:
+        async def sign_in(self, password=None, **kw):
+            raise PasswordHashInvalidError(request=None)
+
+    manager = FakeManager(Client())
+    manager.start_pending(1, 1, "a" * 32)
+    state = FSMContext(MemoryStorage(), StorageKey(bot_id=1, chat_id=1, user_id=1))
+    await state.set_state(LoginStates.password_2fa)
+    message = SimpleNamespace(text="hunter2", from_user=SimpleNamespace(id=1), delete=AsyncMock(), answer=AsyncMock())
+
+    await step_2fa(message, state, manager, "en")
+
+    message.delete.assert_awaited_once()
+    assert await state.get_state() == LoginStates.password_2fa.state  # may try again

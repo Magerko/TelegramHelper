@@ -164,6 +164,11 @@ async def cb_method_qr(
                 break
             continue
         except SessionPasswordNeededError:
+            # the QR was scanned: the picture is of no use now and must not stay in the chat
+            try:
+                await sent.delete()
+            except Exception:
+                pass
             await state.set_state(LoginStates.password_2fa)
             await callback.message.answer(t("login.ask_2fa", lang))
             return
@@ -286,6 +291,12 @@ async def step_2fa(message: Message, state: FSMContext, userbot_manager: Userbot
         await message.answer(t("login.lost", lang))
         return
 
+    # The password is removed from the chat whatever the outcome, including a typo.
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
     try:
         await pending.client.sign_in(password=password)
     except PasswordHashInvalidError:
@@ -297,12 +308,6 @@ async def step_2fa(message: Message, state: FSMContext, userbot_manager: Userbot
         await state.clear()
         await message.answer(t("login.err_signin", lang))
         return
-
-    # Удалим сообщение с паролем — гигиена.
-    try:
-        await message.delete()
-    except Exception:
-        pass
 
     await _finalize_login(message, state, userbot_manager, lang, message.from_user.id)
 
