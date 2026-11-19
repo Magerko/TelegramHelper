@@ -27,3 +27,6 @@ rapidfuzz>=3.10,<4
 
 # QR-код для входа без SMS (чистый Python, без Pillow)
 segno>=1.6,<2
+
+# IANA time zones: Windows has no system tz database (Docker image installs it via apt)
+tzdata; sys_platform == "win32"

@@ -44,3 +44,37 @@ def test_normalize_and_fallback():
     assert pick_language(None) == "en"
     assert pick_language("de") == "en"
     assert t("common.cancelled", "xx") == "Cancelled."
+
+
+def test_every_key_used_in_code_exists_and_every_key_is_used():
+    import ast
+    import pathlib
+
+    import src
+
+    root = pathlib.Path(src.__file__).parent
+    keys = set(catalog())
+    used: set[str] = set()
+    prefixes: set[str] = set()
+    for path in root.rglob("*.py"):
+        if "locales" in path.parts:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "t" and node.args:
+                arg = node.args[0]
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    used.add(arg.value)
+                elif isinstance(arg, ast.JoinedStr) and isinstance(arg.values[0], ast.Constant):
+                    prefixes.add(arg.values[0].value)
+                elif isinstance(arg, ast.IfExp):
+                    for branch in (arg.body, arg.orelse):
+                        if isinstance(branch, ast.Constant):
+                            used.add(branch.value)
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("ft.err."):
+                used.add(node.value.split(":")[0])
+    assert sorted(used - keys) == []
+    for prefix in prefixes:
+        assert any(k.startswith(prefix) for k in keys), prefix
+    unused = {k for k in keys if k not in used and not any(k.startswith(p) for p in prefixes)}
+    assert sorted(unused) == []

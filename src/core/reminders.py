@@ -64,8 +64,10 @@ async def _check_once(owner_telegram_id: int) -> None:
             commitment.peer_name or t("reminders.who_them", lang)
         )
         d = fmt_local(commitment.deadline_at, tz_name)
-        key = "reminders.overdue" if reason == "overdue" else "reminders.soon"
-        await notifier.notify(t(key, lang, who=html.escape(who), text=html.escape(commitment.text), deadline=d))
+        await notifier.notify(t(
+            "reminders.overdue" if reason == "overdue" else "reminders.soon",
+            lang, who=html.escape(who), text=html.escape(commitment.text), deadline=d,
+        ))
 
     # помечаем reminded чтобы не дублировать
     async with get_session() as session:

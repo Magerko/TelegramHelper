@@ -8,6 +8,7 @@ import json
 import logging
 from typing import Any
 
+from src.i18n import lang_instruction
 from src.llm.base import ChatMessage, LLMProvider
 
 
@@ -18,6 +19,11 @@ AGENT_SYSTEM = """\
 Ты роутер интентов для AI-ассистента в Telegram. Получаешь свободную фразу владельца и
 возвращаешь СТРОГИЙ JSON-объект (без markdown-обёртки, без префиксов), описывающий
 действие, которое нужно выполнить.
+
+Владелец может писать на русском, английском, украинском или китайском (упрощённом); голосовые
+приходят уже как текст на любом из этих языков. Примеры ниже даны по-русски, но смысл фраз и
+команд на других языках определяй так же. Значения параметров ("recipient", "contact", "topic",
+"text" для отправки и т.п.) оставляй на том языке, на котором их назвал владелец.
 
 Доступные действия (поле "intent"):
 
@@ -53,6 +59,8 @@ AGENT_SYSTEM = """\
    Допустимые ключи и форматы значений:
      - "auto_reply_enabled"        : true/false
      - "auto_reply_mode"           : "static" | "smart"
+     - "auto_reply_smart_scope"    : "contacts" | "allowlist"
+     - "language"                  : "en" | "ru" | "uk" | "zh"  (язык интерфейса бота)
      - "auto_reply_text"           : строка (сам текст автоответа)
      - "auto_reply_cooldown_min"   : int (минуты)
      - "digest_enabled"            : true/false
@@ -157,12 +165,16 @@ async def route_intent(
     now_local: str | None = None,
     tz_name: str | None = None,
     history_block: str | None = None,
+    lang: str | None = None,
 ) -> dict[str, Any]:
     """now_local + tz_name инжектятся в системный промпт, чтобы LLM мог парсить
     относительные даты («завтра в 18:00») в корректный UTC ISO.
     history_block — краткосрочная память диалога владельца с ботом, чтобы понимать
     отсылки вроде «ему», «в том же чате»."""
-    system = AGENT_SYSTEM
+    # only the free-form "reply" of the chat intent is shown to the owner as is
+    system = AGENT_SYSTEM + lang_instruction(lang).replace(
+        "everything intended for the owner", 'the "reply" field of the "chat" intent'
+    )
     if now_local and tz_name:
         system = (
             f"Текущее локальное время владельца: {now_local} ({tz_name}).\n"
