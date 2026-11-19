@@ -22,3 +22,6 @@ class LLMProvider(Protocol):
 
     async def embed(self, text: str) -> list[float]:
         ...
+
+    async def embed_many(self, texts: list[str]) -> list[list[float]]:
+        """One request per batch instead of one per text; order is preserved."""

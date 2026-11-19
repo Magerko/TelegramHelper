@@ -8,14 +8,19 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class LLMDefaults:
-    # Имена моделей на май 2026 — менять при выходе новых
-    OPENAI_CHAT_LIGHT = "gpt-5-mini"
+    # Defaults only; every one can be overridden from .env (see Settings below).
+    # Checked against the provider docs in 2026-11:
+    #   OpenAI: gpt-5-mini is scheduled to shut down on 2026-12-11, replacement gpt-6.1-terra
+    #           https://developers.openai.com/api/docs/deprecations
+    #   Gemini: text-embedding-004 was shut down on 2026-01-14 (https://aistudio.google.com/docs/deprecations);
+    #           gemini-embedding-001 is the text-only successor (https://aistudio.google.com/docs/embeddings)
+    OPENAI_CHAT_LIGHT = "gpt-6.1-terra"
     OPENAI_CHAT_HEAVY = "gpt-5.5"
     OPENAI_EMBED = "text-embedding-3-small"
 
-    GEMINI_CHAT_LIGHT = "gemini-3-flash"
-    GEMINI_CHAT_HEAVY = "gemini-3.1-pro"
-    GEMINI_EMBED = "text-embedding-004"
+    GEMINI_CHAT_LIGHT = "gemini-3.6-flash"
+    GEMINI_CHAT_HEAVY = "gemini-3.1-pro-preview"
+    GEMINI_EMBED = "gemini-embedding-001"
 
 
 class Settings(BaseSettings):
@@ -30,6 +35,22 @@ class Settings(BaseSettings):
     encryption_key: str = Field(..., description="Fernet-ключ (base64)")
     database_url: str = Field("sqlite+aiosqlite:///data/app.db")
     data_path: str = Field("", validation_alias="DATA_DIR")
+
+    openai_chat_light: str = LLMDefaults.OPENAI_CHAT_LIGHT
+    openai_chat_heavy: str = LLMDefaults.OPENAI_CHAT_HEAVY
+    openai_embed: str = LLMDefaults.OPENAI_EMBED
+    gemini_chat_light: str = LLMDefaults.GEMINI_CHAT_LIGHT
+    gemini_chat_heavy: str = LLMDefaults.GEMINI_CHAT_HEAVY
+    gemini_embed: str = LLMDefaults.GEMINI_EMBED
+
+    def chat_model(self, provider: str, heavy: bool) -> str:
+        return getattr(self, f"{provider}_chat_{'heavy' if heavy else 'light'}")
+
+    def chat_model_env(self, provider: str, heavy: bool) -> str:
+        return f"{provider}_chat_{'heavy' if heavy else 'light'}".upper()
+
+    def embed_model(self, provider: str) -> str:
+        return getattr(self, f"{provider}_embed")
 
     @property
     def data_dir(self) -> Path:

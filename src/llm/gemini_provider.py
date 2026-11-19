@@ -1,9 +1,15 @@
 import asyncio
 
 from google import genai
+from google.genai import errors as genai_errors
 
-from src.config import LLMDefaults
+from src.config import settings
 from src.llm.base import ChatMessage
+from src.llm.errors import ModelUnavailableError
+
+
+EMBED_BATCH = 90  # the API caps a batch at 100 inputs
+EMBED_MAX_CHARS = 6000
 
 
 def _to_gemini_contents(messages: list[ChatMessage]) -> tuple[str | None, list[dict]]:
@@ -18,6 +24,10 @@ def _to_gemini_contents(messages: list[ChatMessage]) -> tuple[str | None, list[d
             contents.append({"role": role, "parts": [{"text": m.content}]})
     system = "\n\n".join(system_chunks) if system_chunks else None
     return system, contents
+
+
+def _is_model_error(exc: Exception) -> bool:
+    return isinstance(exc, genai_errors.ClientError) and getattr(exc, "code", None) in (403, 404)
 
 
 class GeminiProvider:
@@ -38,7 +48,7 @@ class GeminiProvider:
         return await asyncio.to_thread(_check)
 
     async def chat(self, messages: list[ChatMessage], *, heavy: bool = False) -> str:
-        model = LLMDefaults.GEMINI_CHAT_HEAVY if heavy else LLMDefaults.GEMINI_CHAT_LIGHT
+        model = settings.chat_model("gemini", heavy)
         system, contents = _to_gemini_contents(messages)
 
         def _call() -> str:
@@ -50,14 +60,37 @@ class GeminiProvider:
             )
             return resp.text or ""
 
-        return await asyncio.to_thread(_call)
+        try:
+            return await asyncio.to_thread(_call)
+        except Exception as exc:
+            if _is_model_error(exc):
+                raise ModelUnavailableError("gemini", model, settings.chat_model_env("gemini", heavy)) from exc
+            raise
+
+    async def embed_many(self, texts: list[str]) -> list[list[float]]:
+        model = settings.embed_model("gemini")
+
+        def _batch(chunk: list[str]) -> list[list[float]]:
+            resp = self._client.models.embed_content(model=model, contents=chunk)
+            vectors = [list(e.values) for e in resp.embeddings]
+            if len(vectors) != len(chunk):
+                # some models fold a list of strings into one aggregated embedding; ask one by one then
+                vectors = [
+                    list(self._client.models.embed_content(model=model, contents=t).embeddings[0].values)
+                    for t in chunk
+                ]
+            return vectors
+
+        out: list[list[float]] = []
+        for i in range(0, len(texts), EMBED_BATCH):
+            chunk = [t[:EMBED_MAX_CHARS] for t in texts[i:i + EMBED_BATCH]]
+            try:
+                out.extend(await asyncio.to_thread(_batch, chunk))
+            except Exception as exc:
+                if _is_model_error(exc):
+                    raise ModelUnavailableError("gemini", model, "GEMINI_EMBED") from exc
+                raise
+        return out
 
     async def embed(self, text: str) -> list[float]:
-        def _call() -> list[float]:
-            resp = self._client.models.embed_content(
-                model=LLMDefaults.GEMINI_EMBED,
-                contents=text,
-            )
-            return list(resp.embeddings[0].values)
-
-        return await asyncio.to_thread(_call)
+        return (await self.embed_many([text]))[0]
