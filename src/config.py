@@ -32,7 +32,7 @@ class Settings(BaseSettings):
 
     bot_token: str = Field(..., description="Токен control-бота из @BotFather")
     owner_telegram_id: int = Field(..., description="Telegram user_id единственного владельца")
-    encryption_key: str = Field(..., description="Fernet-ключ (base64)")
+    encryption_key: str = Field("", description="Fernet-ключ (base64); пусто — сгенерируется в data/encryption.key")
     database_url: str = Field("sqlite+aiosqlite:///data/app.db")
     data_path: str = Field("", validation_alias="DATA_DIR")
 

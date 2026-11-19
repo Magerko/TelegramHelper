@@ -20,6 +20,7 @@ class PendingLogin:
     api_hash: str
     phone: str | None = None
     phone_code_hash: str | None = None
+    qr: object | None = None
 
 
 _MANAGER_SINGLETON: "UserbotManager | None" = None

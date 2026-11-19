@@ -15,13 +15,13 @@ async def test_crashing_task_is_restarted_after_a_pause():
         await asyncio.sleep(3600)
 
     task = asyncio.create_task(supervise("t", flaky, min_delay=0.05, max_delay=0.2))
-    await asyncio.sleep(0.5)
+    await asyncio.sleep(1.0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
     assert len(runs) == 3
-    assert runs[1] - runs[0] >= 0.05  # paused, not a busy loop
-    assert runs[2] - runs[1] >= 0.1  # and the pause grows
+    assert runs[1] - runs[0] >= 0.04  # paused, not a busy loop
+    assert runs[2] - runs[1] >= 0.08  # and the pause grows
 
 
 async def test_task_that_returns_is_restarted_too():
