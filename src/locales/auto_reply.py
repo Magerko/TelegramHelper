@@ -5,6 +5,12 @@ MESSAGES = {
         "uk": "🤖 <b>Автовідповідь</b> для <b>{name}</b>\n\n<i>Їм:</i> {incoming}\n<i>Я:</i> {reply}{note}",
         "zh": "🤖 给 <b>{name}</b> 的<b>自动回复</b>\n\n<i>对方：</i>{incoming}\n<i>我：</i>{reply}{note}",
     },
+    "auto_reply.default_text": {
+        "en": "I am away from my phone right now and will reply as soon as I can.",
+        "ru": "Сейчас не у телефона, отвечу как только смогу.",
+        "uk": "Зараз не біля телефону, відповім, щойно зможу.",
+        "zh": "我现在不在手机旁，有空会尽快回复。",
+    },
     "auto_reply.filtered_note": {
         "en": "\n\n<i>The LLM reply was held back by the safety filter; the template was sent instead.</i>",
         "ru": "\n\n<i>Ответ LLM задержан фильтром безопасности; вместо него отправлена заготовка.</i>",

@@ -57,10 +57,8 @@ class UserSettings(Base):
     auto_reply_smart_scope: Mapped[str] = mapped_column(String(12), default="contacts")
     # interface language; empty until the first message, then taken from Telegram language_code
     language: Mapped[str] = mapped_column(String(5), default="")
-    auto_reply_text: Mapped[str] = mapped_column(
-        Text,
-        default="Сейчас не у телефона, отвечу как только смогу.",
-    )
+    # empty = the default text in the interface language (see core/defaults.py)
+    auto_reply_text: Mapped[str] = mapped_column(Text, default="")
     ignore_archived: Mapped[bool] = mapped_column(Boolean, default=True)
     reminders_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     reminder_lead_hours: Mapped[int] = mapped_column(Integer, default=2)

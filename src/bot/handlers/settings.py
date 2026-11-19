@@ -13,6 +13,7 @@ from src.bot import setting_confirm
 from src.bot.filters import OwnerOnly
 from src.bot.states import SettingsStates
 from src.config import settings as app_settings
+from src.core.defaults import effective_auto_reply_text
 from src.core.setting_limits import NUMERIC_RANGES, clamp
 from src.core.timeutil import TZ_PRESETS, is_valid_tz, tz_short
 from src.db.repo import get_api_key, get_or_create_user, upsert_api_key
@@ -252,7 +253,7 @@ async def _render_section(telegram_id: int, section: str, lang: str) -> tuple[st
         kb.row(*_back_row(lang))
 
     elif section == "auto_reply":
-        snippet = (s.auto_reply_text or "").strip().replace("\n", " ")
+        snippet = effective_auto_reply_text(s.auto_reply_text, lang).replace("\n", " ")
         if len(snippet) > 80:
             snippet = snippet[:77] + "…"
         text = t(

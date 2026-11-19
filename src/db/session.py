@@ -141,6 +141,7 @@ async def init_db() -> None:
         await conn.run_sync(_add_missing_columns)
     await _rebuild_fts_if_needed()
     await purge_bot_chat()
+    await _clear_legacy_default_text()
 
 
 async def _rebuild_fts_if_needed() -> None:
@@ -153,6 +154,15 @@ async def _rebuild_fts_if_needed() -> None:
             f"INSERT INTO messages_fts(rowid, {_COLS}) SELECT id, {_cols('messages')} FROM messages"
         ))
     await set_meta("fts_fold", _FTS_FOLD_VERSION)
+
+
+async def _clear_legacy_default_text() -> None:
+    """The old default was stored as Russian text for everybody; an empty value now follows the interface language."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE user_settings SET auto_reply_text = '' WHERE auto_reply_text = :legacy"),
+            {"legacy": "Сейчас не у телефона, отвечу как только смогу."},
+        )
 
 
 async def purge_bot_chat() -> int:

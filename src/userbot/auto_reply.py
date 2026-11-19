@@ -20,6 +20,7 @@ from telethon.tl.types import (
     UserStatusOnline,
 )
 
+from src.core.defaults import effective_auto_reply_text
 from src.core.chat_service import load_chat, message_to_text
 from src.core.llm_errors import report_llm_error
 from src.core.notifier import notifier
@@ -266,7 +267,9 @@ async def _make_handler(client: TelegramClient, owner_telegram_id: int):
                     is_contact=bool(getattr(sender, "contact", False)),
                     allowlisted=bool(contact and contact.smart_reply_allowed),
                 )
-                static_text = (owner.settings.auto_reply_text or "").strip()
+                static_text = effective_auto_reply_text(
+                    owner.settings.auto_reply_text, owner.settings.language or "en",
+                )
 
             reply = ""
             filtered = False
