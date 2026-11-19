@@ -60,7 +60,12 @@ CREATE TABLE IF NOT EXISTS app_meta (
 
 # create_all() never alters existing tables, so columns added after the first release
 # are listed here and added with ALTER TABLE on startup.
-_NEW_COLUMNS: list[tuple[str, str, str]] = []
+# Existing users stay on Russian (the only language before this column existed); new rows get "".
+_NEW_COLUMNS: list[tuple[str, str, str]] = [
+    ("user_settings", "language", "VARCHAR(5) NOT NULL DEFAULT 'ru'"),
+    ("user_settings", "auto_reply_smart_scope", "VARCHAR(12) NOT NULL DEFAULT 'contacts'"),
+    ("contacts", "smart_reply_allowed", "BOOLEAN NOT NULL DEFAULT 0"),
+]
 
 
 def _add_missing_columns(sync_conn) -> None:

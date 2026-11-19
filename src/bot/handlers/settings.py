@@ -10,10 +10,11 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from src.bot.filters import OwnerOnly
 from src.bot.states import SettingsStates
-from src.config import LLMDefaults
+from src.config import settings as app_settings
 from src.core.timeutil import TZ_PRESETS, is_valid_tz, tz_short
 from src.db.repo import get_api_key, get_or_create_user, upsert_api_key
 from src.db.session import get_session
+from src.i18n import LANG_LABELS, SUPPORTED, t
 from src.llm.gemini_provider import GeminiProvider
 from src.llm.openai_provider import OpenAIProvider
 
@@ -30,53 +31,60 @@ def _check(value: bool) -> str:
     return "✅" if value else "❌"
 
 
+def _onoff(value: bool, lang: str) -> str:
+    return t("common.on" if value else "common.off", lang)
+
+
+def _weight(heavy: bool, lang: str) -> str:
+    return t("settings.weight.heavy" if heavy else "settings.weight.light", lang)
+
+
 # ---------- Главное меню ----------
 
-async def _render_menu(telegram_id: int) -> tuple[str, InlineKeyboardMarkup]:
+async def _render_menu(telegram_id: int, lang: str) -> tuple[str, InlineKeyboardMarkup]:
     async with get_session() as session:
         owner = await get_or_create_user(session, telegram_id)
         s = owner.settings
         openai_key = await get_api_key(session, owner, "openai")
         gemini_key = await get_api_key(session, owner, "gemini")
 
-    text = (
-        "⚙ <b>Настройки</b>\n\n"
-        f"🌍 Часовой пояс: <b>{tz_short(s.timezone)}</b>\n"
-        f"🔄 Авто-ответ: {_check(s.auto_reply_enabled)} (кулдаун {s.auto_reply_cooldown_min}м)\n"
-        f"☀ Дайджест: {_check(s.digest_enabled)} ({s.digest_time})\n"
-        f"⏰ Напоминания: {_check(s.reminders_enabled)} (за {s.reminder_lead_hours}ч; просрочки {_check(s.reminder_overdue_enabled)})\n"
-        f"📰 Новости: {_check(s.news_enabled)} (окно {s.news_window_hours}ч)\n"
-        f"🛡 Игнорировать архив: {_check(s.ignore_archived)}\n"
-        f"🤖 LLM: <b>{s.llm_provider}</b> · {'тяжёлая' if s.use_heavy_model else 'лёгкая'}\n"
-        f"🎤 Транскрипция: <b>{s.transcription_mode}</b>\n"
-        f"🔑 Ключи: OpenAI {_check(bool(openai_key))} · Gemini {_check(bool(gemini_key))}\n\n"
-        "<i>Тапни раздел, чтобы открыть его настройки и описание.</i>"
+    text = t(
+        "settings.menu", lang,
+        language=LANG_LABELS.get(s.language, s.language),
+        tz=tz_short(s.timezone),
+        auto_reply=_check(s.auto_reply_enabled),
+        mode=t(f"settings.mode.{s.auto_reply_mode}", lang),
+        cooldown=s.auto_reply_cooldown_min,
+        digest=_check(s.digest_enabled), digest_time=s.digest_time,
+        reminders=_check(s.reminders_enabled), lead=s.reminder_lead_hours,
+        overdue=_check(s.reminder_overdue_enabled),
+        news=_check(s.news_enabled), window=s.news_window_hours,
+        archive=_check(s.ignore_archived),
+        provider=s.llm_provider, weight=_weight(s.use_heavy_model, lang),
+        transcription=s.transcription_mode,
+        openai=_check(bool(openai_key)), gemini=_check(bool(gemini_key)),
     )
     kb = InlineKeyboardBuilder()
-    kb.row(
-        InlineKeyboardButton(text="🌍 Часовой пояс", callback_data="set:sec:tz"),
-        InlineKeyboardButton(text="🔄 Авто-ответ", callback_data="set:sec:auto_reply"),
-    )
-    kb.row(
-        InlineKeyboardButton(text="☀ Дайджест", callback_data="set:sec:digest"),
-        InlineKeyboardButton(text="⏰ Напоминания", callback_data="set:sec:reminders"),
-    )
-    kb.row(
-        InlineKeyboardButton(text="📰 Новости", callback_data="set:sec:news"),
-        InlineKeyboardButton(text="🛡 Приватность", callback_data="set:sec:privacy"),
-    )
-    kb.row(
-        InlineKeyboardButton(text="🤖 LLM", callback_data="set:sec:llm"),
-        InlineKeyboardButton(text="🎤 Транскрипция", callback_data="set:sec:transcription"),
-    )
-    kb.row(InlineKeyboardButton(text="🔑 API-ключи", callback_data="set:sec:keys"))
-    kb.row(InlineKeyboardButton(text="❌ Закрыть", callback_data="set:close"))
+    pairs = [
+        ("language", "language"), ("tz", "tz"),
+        ("auto_reply", "auto_reply"), ("digest", "digest"),
+        ("reminders", "reminders"), ("news", "news"),
+        ("privacy", "privacy"), ("llm", "llm"),
+    ]
+    for i in range(0, len(pairs), 2):
+        kb.row(*[
+            InlineKeyboardButton(text=t(f"settings.btn.{key}", lang), callback_data=f"set:sec:{sec}")
+            for key, sec in pairs[i:i + 2]
+        ])
+    kb.row(InlineKeyboardButton(text=t("settings.btn.transcription", lang), callback_data="set:sec:transcription"))
+    kb.row(InlineKeyboardButton(text=t("settings.btn.keys", lang), callback_data="set:sec:keys"))
+    kb.row(InlineKeyboardButton(text=t("settings.btn.close", lang), callback_data="set:close"))
     return text, kb.as_markup()
 
 
 @router.message(Command("settings"))
-async def cmd_settings(message: Message) -> None:
-    text, kb = await _render_menu(message.from_user.id)
+async def cmd_settings(message: Message, lang: str) -> None:
+    text, kb = await _render_menu(message.from_user.id, lang)
     await message.answer(text, reply_markup=kb)
 
 
@@ -92,8 +100,8 @@ async def _safe_edit(message, text: str, kb) -> None:
 
 
 @router.callback_query(F.data == "set:menu")
-async def cb_menu(callback: CallbackQuery) -> None:
-    text, kb = await _render_menu(callback.from_user.id)
+async def cb_menu(callback: CallbackQuery, lang: str) -> None:
+    text, kb = await _render_menu(callback.from_user.id, lang)
     await _safe_edit(callback.message, text, kb)
     await callback.answer()
 
@@ -121,6 +129,8 @@ CHOICE_KEYS = {
     "llm_provider": {"openai", "gemini"},
     "transcription_mode": {"local", "api", "hybrid"},
     "auto_reply_mode": {"static", "smart"},
+    "auto_reply_smart_scope": {"contacts", "allowlist"},
+    "language": set(SUPPORTED),
 }
 
 NUMERIC_KEYS = {
@@ -131,50 +141,54 @@ NUMERIC_KEYS = {
 
 
 @router.callback_query(F.data.startswith("set:tog:"))
-async def cb_toggle(callback: CallbackQuery) -> None:
+async def cb_toggle(callback: CallbackQuery, lang: str) -> None:
     key = callback.data.split(":", 2)[2]
     if key not in BOOL_KEYS:
-        await callback.answer("Неизвестный переключатель", show_alert=True)
+        await callback.answer(t("settings.unknown_toggle", lang), show_alert=True)
         return
     async with get_session() as session:
         owner = await get_or_create_user(session, callback.from_user.id)
         current = getattr(owner.settings, key)
         setattr(owner.settings, key, not current)
-    await callback.answer("Готово")
-    await _refresh_section(callback, _section_for_key(key))
+    await callback.answer(t("common.done", lang))
+    await _refresh_section(callback, _section_for_key(key), lang)
 
 
 @router.callback_query(F.data.startswith("set:choose:"))
-async def cb_choose(callback: CallbackQuery) -> None:
+async def cb_choose(callback: CallbackQuery, lang: str) -> None:
     _, _, key, value = callback.data.split(":", 3)
     if key in CHOICE_KEYS:
         if value not in CHOICE_KEYS[key]:
-            await callback.answer("Невалидное значение", show_alert=True)
+            await callback.answer(t("settings.invalid_value", lang), show_alert=True)
             return
         async with get_session() as session:
             owner = await get_or_create_user(session, callback.from_user.id)
             setattr(owner.settings, key, value)
+        if key == "language":
+            lang = value  # the screen below must already speak the new language
     elif key in NUMERIC_KEYS:
         try:
             ivalue = max(0, int(value))
         except ValueError:
-            await callback.answer("Невалидное число", show_alert=True)
+            await callback.answer(t("settings.invalid_number", lang), show_alert=True)
             return
         async with get_session() as session:
             owner = await get_or_create_user(session, callback.from_user.id)
             setattr(owner.settings, key, ivalue)
     else:
-        await callback.answer("Неизвестное поле", show_alert=True)
+        await callback.answer(t("settings.unknown_field", lang), show_alert=True)
         return
-    await callback.answer("Готово")
-    await _refresh_section(callback, _section_for_key(key))
+    await callback.answer(t("common.done", lang))
+    await _refresh_section(callback, _section_for_key(key), lang)
 
 
 def _section_for_key(key: str) -> str:
     return {
+        "language": "language",
         "auto_reply_enabled": "auto_reply",
         "auto_reply_cooldown_min": "auto_reply",
         "auto_reply_mode": "auto_reply",
+        "auto_reply_smart_scope": "auto_reply",
         "auto_reply_text": "auto_reply",
         "ignore_archived": "privacy",
         "digest_enabled": "digest",
@@ -189,29 +203,33 @@ def _section_for_key(key: str) -> str:
     }.get(key, "menu")
 
 
-async def _refresh_section(callback: CallbackQuery, section: str) -> None:
+async def _refresh_section(callback: CallbackQuery, section: str, lang: str) -> None:
     if section == "menu":
-        text, kb = await _render_menu(callback.from_user.id)
+        text, kb = await _render_menu(callback.from_user.id, lang)
     else:
-        text, kb = await _render_section(callback.from_user.id, section)
+        text, kb = await _render_section(callback.from_user.id, section, lang)
     await _safe_edit(callback.message, text, kb)
 
 
 # ---------- Разделы ----------
 
 @router.callback_query(F.data.startswith("set:sec:"))
-async def cb_open_section(callback: CallbackQuery) -> None:
+async def cb_open_section(callback: CallbackQuery, lang: str) -> None:
     section = callback.data.split(":", 2)[2]
-    text, kb = await _render_section(callback.from_user.id, section)
+    text, kb = await _render_section(callback.from_user.id, section, lang)
     await _safe_edit(callback.message, text, kb)
     await callback.answer()
 
 
-def _back_row():
-    return [InlineKeyboardButton(text="← Меню настроек", callback_data="set:menu")]
+def _back_row(lang: str):
+    return [InlineKeyboardButton(text=t("settings.btn.back", lang), callback_data="set:menu")]
 
 
-async def _render_section(telegram_id: int, section: str) -> tuple[str, InlineKeyboardMarkup]:
+def _mark(active: bool) -> str:
+    return "• " if active else ""
+
+
+async def _render_section(telegram_id: int, section: str, lang: str) -> tuple[str, InlineKeyboardMarkup]:
     async with get_session() as session:
         owner = await get_or_create_user(session, telegram_id)
         s = owner.settings
@@ -219,219 +237,189 @@ async def _render_section(telegram_id: int, section: str) -> tuple[str, InlineKe
         gemini_key = await get_api_key(session, owner, "gemini")
 
     kb = InlineKeyboardBuilder()
+    h = t("settings.unit.hour", lang)
 
-    if section == "auto_reply":
-        mode_label = "🤖 умный (LLM в твоём стиле)" if s.auto_reply_mode == "smart" else "📝 заготовленный текст"
+    if section == "language":
+        text = t("settings.language.section", lang, language=LANG_LABELS.get(s.language, s.language))
+        for i in range(0, len(SUPPORTED), 2):
+            kb.row(*[
+                InlineKeyboardButton(
+                    text=_mark(s.language == code) + LANG_LABELS[code],
+                    callback_data=f"set:choose:language:{code}",
+                ) for code in SUPPORTED[i:i + 2]
+            ])
+        kb.row(*_back_row(lang))
+
+    elif section == "auto_reply":
         snippet = (s.auto_reply_text or "").strip().replace("\n", " ")
         if len(snippet) > 80:
             snippet = snippet[:77] + "…"
-        text = (
-            "🔄 <b>Авто-ответ</b>\n\n"
-            "Когда я <b>оффлайн</b> и приходит личное сообщение — бот отправляет ответ.\n"
-            "Только ЛС, не группы и не боты. Один ответ на контакт раз в кулдаун.\n\n"
-            "<b>Режимы</b>:\n"
-            "• <b>заготовленный</b> — отправляется один и тот же текст (ниже).\n"
-            "• <b>умный</b> — LLM пишет короткий ответ в твоём стиле, опираясь на контекст переписки.\n\n"
-            f"Статус: <b>{'ВКЛ' if s.auto_reply_enabled else 'ВЫКЛ'}</b>\n"
-            f"Режим: <b>{mode_label}</b>\n"
-            f"Кулдаун: <b>{s.auto_reply_cooldown_min} мин</b>\n"
-            f"Текст заготовки:\n<i>«{snippet}»</i>"
+        text = t(
+            "settings.auto_reply.section", lang,
+            status=_onoff(s.auto_reply_enabled, lang),
+            mode=t(f"settings.mode.{s.auto_reply_mode}", lang),
+            scope=t(f"settings.scope.{s.auto_reply_smart_scope}", lang),
+            cooldown=s.auto_reply_cooldown_min,
+            snippet=snippet,
         )
         kb.row(InlineKeyboardButton(
-            text=f"{_check(s.auto_reply_enabled)} Включить авто-ответ",
+            text=f"{_check(s.auto_reply_enabled)} {t('settings.btn.ar_enable', lang)}",
             callback_data="set:tog:auto_reply_enabled",
         ))
         kb.row(
             InlineKeyboardButton(
-                text=("• " if s.auto_reply_mode == "static" else "") + "📝 Заготовка",
+                text=_mark(s.auto_reply_mode == "static") + t("settings.btn.ar_static", lang),
                 callback_data="set:choose:auto_reply_mode:static",
             ),
             InlineKeyboardButton(
-                text=("• " if s.auto_reply_mode == "smart" else "") + "🤖 Умный",
+                text=_mark(s.auto_reply_mode == "smart") + t("settings.btn.ar_smart", lang),
                 callback_data="set:choose:auto_reply_mode:smart",
             ),
         )
+        kb.row(
+            InlineKeyboardButton(
+                text=_mark(s.auto_reply_smart_scope == "contacts") + t("settings.btn.ar_scope_contacts", lang),
+                callback_data="set:choose:auto_reply_smart_scope:contacts",
+            ),
+            InlineKeyboardButton(
+                text=_mark(s.auto_reply_smart_scope == "allowlist") + t("settings.btn.ar_scope_allowlist", lang),
+                callback_data="set:choose:auto_reply_smart_scope:allowlist",
+            ),
+        )
         kb.row(InlineKeyboardButton(
-            text="✏ Изменить текст заготовки",
+            text=t("settings.btn.ar_edit_text", lang),
             callback_data="set:input:auto_reply_text",
         ))
         kb.row(*[
             InlineKeyboardButton(
-                text=("• " if s.auto_reply_cooldown_min == m else "") + f"{m}м",
+                text=_mark(s.auto_reply_cooldown_min == m) + f"{m}{t('settings.unit.min', lang)}",
                 callback_data=f"set:choose:auto_reply_cooldown_min:{m}",
             ) for m in (5, 15, 30, 60)
         ])
-        kb.row(*_back_row())
+        kb.row(*_back_row(lang))
 
     elif section == "digest":
-        text = (
-            "☀ <b>Утренний дайджест</b>\n\n"
-            "Раз в сутки в указанное время получаю сводку: что произошло за ночь, кто ждёт ответа, "
-            "горящие обещания и сколько было авто-ответов.\n\n"
-            f"Статус: <b>{'ВКЛ' if s.digest_enabled else 'ВЫКЛ'}</b>\n"
-            f"Время: <b>{s.digest_time}</b> · {tz_short(s.timezone)}\n\n"
-            "Часовой пояс — отдельный раздел в /settings.\n"
-            "Для разовой сводки — команда /digest"
+        text = t(
+            "settings.digest.section", lang,
+            status=_onoff(s.digest_enabled, lang), time=s.digest_time, tz=tz_short(s.timezone),
         )
         kb.row(InlineKeyboardButton(
-            text=f"{_check(s.digest_enabled)} Включить дайджест",
+            text=f"{_check(s.digest_enabled)} {t('settings.btn.digest_enable', lang)}",
             callback_data="set:tog:digest_enabled",
         ))
-        kb.row(InlineKeyboardButton(text=f"⏰ Время: {s.digest_time}", callback_data="set:input:digest_time"))
-        kb.row(*_back_row())
+        kb.row(InlineKeyboardButton(
+            text=t("settings.btn.time", lang, time=s.digest_time), callback_data="set:input:digest_time",
+        ))
+        kb.row(*_back_row(lang))
 
     elif section == "reminders":
-        text = (
-            "⏰ <b>Напоминания о дедлайнах</b>\n\n"
-            "Бот подгружает обещания из переписок (см. /todos и кнопку «Задачи» в /chat) и пинает, "
-            "когда дедлайн близок или просрочен.\n\n"
-            f"Статус: <b>{'ВКЛ' if s.reminders_enabled else 'ВЫКЛ'}</b>\n"
-            f"Заранее за: <b>{s.reminder_lead_hours} ч</b>\n"
-            f"Алерт о просрочках: <b>{'ВКЛ' if s.reminder_overdue_enabled else 'ВЫКЛ'}</b>"
+        text = t(
+            "settings.reminders.section", lang,
+            status=_onoff(s.reminders_enabled, lang), lead=s.reminder_lead_hours,
+            overdue=_onoff(s.reminder_overdue_enabled, lang),
         )
         kb.row(InlineKeyboardButton(
-            text=f"{_check(s.reminders_enabled)} Включить напоминания",
+            text=f"{_check(s.reminders_enabled)} {t('settings.btn.rem_enable', lang)}",
             callback_data="set:tog:reminders_enabled",
         ))
         kb.row(InlineKeyboardButton(
-            text=f"{_check(s.reminder_overdue_enabled)} Алерт при просрочке",
+            text=f"{_check(s.reminder_overdue_enabled)} {t('settings.btn.rem_overdue', lang)}",
             callback_data="set:tog:reminder_overdue_enabled",
         ))
         kb.row(*[
             InlineKeyboardButton(
-                text=("• " if s.reminder_lead_hours == h else "") + f"{h}ч",
-                callback_data=f"set:choose:reminder_lead_hours:{h}",
-            ) for h in (1, 2, 4, 12, 24)
+                text=_mark(s.reminder_lead_hours == n) + f"{n}{h}",
+                callback_data=f"set:choose:reminder_lead_hours:{n}",
+            ) for n in (1, 2, 4, 12, 24)
         ])
-        kb.row(*_back_row())
+        kb.row(*_back_row(lang))
 
     elif section == "news":
-        text = (
-            "📰 <b>Новости</b>\n\n"
-            "Команда <code>/news тема</code> ищет посты в твоих подписанных каналах за последние N часов и "
-            "собирает структурированный обзор.\n\n"
-            "<b>Авто-новости</b> (этот тогглер): если включено, каждое утро в указанное время бот шлёт "
-            "дайджест по каждой теме из <b>/news_topics</b>.\n\n"
-            "Чтобы ограничить выборку конкретными каналами — /news_channels.\n\n"
-            f"Авто-новости: <b>{'ВКЛ' if s.news_enabled else 'ВЫКЛ'}</b>\n"
-            f"Время отправки: <b>{s.news_digest_time}</b> · {tz_short(s.timezone)}\n"
-            f"Окно по умолчанию: <b>{s.news_window_hours} ч</b>"
+        text = t(
+            "settings.news.section", lang,
+            status=_onoff(s.news_enabled, lang), time=s.news_digest_time,
+            tz=tz_short(s.timezone), window=s.news_window_hours,
         )
         kb.row(InlineKeyboardButton(
-            text=f"{_check(s.news_enabled)} Включить авто-новости",
+            text=f"{_check(s.news_enabled)} {t('settings.btn.news_enable', lang)}",
             callback_data="set:tog:news_enabled",
         ))
         kb.row(InlineKeyboardButton(
-            text=f"⏰ Время: {s.news_digest_time}",
+            text=t("settings.btn.time", lang, time=s.news_digest_time),
             callback_data="set:input:news_time",
         ))
         kb.row(*[
             InlineKeyboardButton(
-                text=("• " if s.news_window_hours == h else "") + f"{h}ч",
-                callback_data=f"set:choose:news_window_hours:{h}",
-            ) for h in (6, 12, 24, 48, 72)
+                text=_mark(s.news_window_hours == n) + f"{n}{h}",
+                callback_data=f"set:choose:news_window_hours:{n}",
+            ) for n in (6, 12, 24, 48, 72)
         ])
-        kb.row(InlineKeyboardButton(text="📋 Темы → /news_topics", callback_data="set:noop:news_topics"))
-        kb.row(*_back_row())
+        kb.row(InlineKeyboardButton(text=t("settings.btn.news_topics", lang), callback_data="set:noop:news_topics"))
+        kb.row(*_back_row(lang))
 
     elif section == "llm":
-        active = (
-            LLMDefaults.OPENAI_CHAT_HEAVY if s.use_heavy_model and s.llm_provider == "openai"
-            else LLMDefaults.OPENAI_CHAT_LIGHT if s.llm_provider == "openai"
-            else LLMDefaults.GEMINI_CHAT_HEAVY if s.use_heavy_model
-            else LLMDefaults.GEMINI_CHAT_LIGHT
-        )
-        text = (
-            "🤖 <b>LLM-провайдер</b>\n\n"
-            "Кто отвечает на запросы и пишет черновики/саммари. Лёгкая модель — для рутины, "
-            "тяжёлая — для длинных переписок и сложного анализа.\n\n"
-            f"Провайдер: <b>{s.llm_provider}</b>\n"
-            f"Режим: <b>{'тяжёлая' if s.use_heavy_model else 'лёгкая'}</b>\n"
-            f"Активная модель: <code>{active}</code>"
+        text = t(
+            "settings.llm.section", lang,
+            provider=s.llm_provider, weight=_weight(s.use_heavy_model, lang),
+            model=app_settings.chat_model(s.llm_provider, s.use_heavy_model),
         )
         kb.row(
             InlineKeyboardButton(
-                text=("• " if s.llm_provider == "openai" else "") + "OpenAI",
+                text=_mark(s.llm_provider == "openai") + "OpenAI",
                 callback_data="set:choose:llm_provider:openai",
             ),
             InlineKeyboardButton(
-                text=("• " if s.llm_provider == "gemini" else "") + "Gemini",
+                text=_mark(s.llm_provider == "gemini") + "Gemini",
                 callback_data="set:choose:llm_provider:gemini",
             ),
         )
         kb.row(InlineKeyboardButton(
-            text=f"{_check(s.use_heavy_model)} Тяжёлая модель",
+            text=f"{_check(s.use_heavy_model)} {t('settings.btn.heavy', lang)}",
             callback_data="set:tog:use_heavy_model",
         ))
-        kb.row(*_back_row())
+        kb.row(*_back_row(lang))
 
     elif section == "transcription":
-        text = (
-            "🎤 <b>Транскрипция голосовых и аудио</b>\n\n"
-            "<b>local</b> — faster-whisper на твоей машине (бесплатно, приватно, нужны ресурсы).\n"
-            "<b>api</b> — OpenAI Whisper (~$0.006/мин, нужен OpenAI key, аудио уходит в OpenAI).\n"
-            "<b>hybrid</b> — local, fallback в API при ошибке.\n\n"
-            f"Текущий: <b>{s.transcription_mode}</b>"
-        )
+        text = t("settings.transcription.section", lang, mode=s.transcription_mode)
         for mode in ("local", "api", "hybrid"):
             kb.row(InlineKeyboardButton(
-                text=("• " if s.transcription_mode == mode else "") + mode,
+                text=_mark(s.transcription_mode == mode) + mode,
                 callback_data=f"set:choose:transcription_mode:{mode}",
             ))
-        kb.row(*_back_row())
+        kb.row(*_back_row(lang))
 
     elif section == "tz":
-        text = (
-            "🌍 <b>Часовой пояс</b>\n\n"
-            "От него отталкиваются:\n"
-            "• время утреннего дайджеста и авто-новостей\n"
-            "• отображение дедлайнов в /todos и напоминаниях\n"
-            "• временные метки в дайджестах\n\n"
-            f"Сейчас: <b>{tz_short(s.timezone)}</b>\n\n"
-            "Тапни пресет ниже или введи свой IANA-таймзону кнопкой «Другой…»."
-        )
+        text = t("settings.tz.section", lang, tz=tz_short(s.timezone))
         # пресеты по 2 в ряд
         for i in range(0, len(TZ_PRESETS), 2):
             buttons = []
             for tz in TZ_PRESETS[i:i + 2]:
-                mark = "• " if s.timezone == tz else ""
-                buttons.append(InlineKeyboardButton(text=mark + tz, callback_data=f"set:tz:{tz}"))
+                buttons.append(InlineKeyboardButton(
+                    text=_mark(s.timezone == tz) + tz, callback_data=f"set:tz:{tz}",
+                ))
             kb.row(*buttons)
-        kb.row(InlineKeyboardButton(text="✏ Другой…", callback_data="set:input:timezone"))
-        kb.row(*_back_row())
+        kb.row(InlineKeyboardButton(text=t("settings.btn.tz_other", lang), callback_data="set:input:timezone"))
+        kb.row(*_back_row(lang))
 
     elif section == "privacy":
-        text = (
-            "🛡 <b>Приватность и видимость</b>\n\n"
-            "Что бот <b>смотрит и обрабатывает</b> по умолчанию.\n\n"
-            "<b>Игнорировать архив</b> — чаты в архиве Telegram не подгружаются ни в /chat, "
-            "ни в /search, ни в /news, ни в авто-ответ. Включено по умолчанию.\n\n"
-            f"Игнорировать архив: <b>{'ВКЛ' if s.ignore_archived else 'ВЫКЛ'}</b>\n\n"
-            "<i>Изменения вступают в силу для следующих запросов. Архивный статус подтягивается "
-            "при /sync.</i>"
-        )
+        text = t("settings.privacy.section", lang, status=_onoff(s.ignore_archived, lang))
         kb.row(InlineKeyboardButton(
-            text=f"{_check(s.ignore_archived)} Игнорировать архив",
+            text=f"{_check(s.ignore_archived)} {t('settings.btn.ignore_archive', lang)}",
             callback_data="set:tog:ignore_archived",
         ))
-        kb.row(*_back_row())
+        kb.row(*_back_row(lang))
 
     elif section == "keys":
-        text = (
-            "🔑 <b>API-ключи</b>\n\n"
-            "Хранятся зашифрованными (Fernet). Можно перезаписать в любой момент.\n\n"
-            f"OpenAI: {_check(bool(openai_key))}\n"
-            f"Gemini: {_check(bool(gemini_key))}"
-        )
+        text = t("settings.keys.section", lang, openai=_check(bool(openai_key)), gemini=_check(bool(gemini_key)))
         kb.row(
             InlineKeyboardButton(text="🔑 OpenAI key", callback_data="set:input:openai_key"),
             InlineKeyboardButton(text="🔑 Gemini key", callback_data="set:input:gemini_key"),
         )
-        kb.row(*_back_row())
+        kb.row(*_back_row(lang))
 
     else:
-        text = "Раздел не найден."
-        kb.row(*_back_row())
+        text = t("settings.section_missing", lang)
+        kb.row(*_back_row(lang))
 
     return text, kb.as_markup()
 
@@ -439,172 +427,146 @@ async def _render_section(telegram_id: int, section: str) -> tuple[str, InlineKe
 # ---------- FSM-вводы ----------
 
 @router.callback_query(F.data == "set:input:openai_key")
-async def cb_input_openai(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_input_openai(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
     await state.set_state(SettingsStates.waiting_openai_key)
-    await callback.message.answer(
-        "Пришли OpenAI API key (начинается с <code>sk-</code>). Проверю и сохраню. /cancel — отмена."
-    )
+    await callback.message.answer(t("settings.input.openai_key", lang))
     await callback.answer()
 
 
 @router.callback_query(F.data == "set:input:gemini_key")
-async def cb_input_gemini(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_input_gemini(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
     await state.set_state(SettingsStates.waiting_gemini_key)
-    await callback.message.answer(
-        "Пришли Gemini API key с <code>aistudio.google.com</code>. Проверю и сохраню. /cancel — отмена."
-    )
+    await callback.message.answer(t("settings.input.gemini_key", lang))
     await callback.answer()
 
 
 @router.callback_query(F.data == "set:input:digest_time")
-async def cb_input_digest(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_input_digest(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
     await state.set_state(SettingsStates.waiting_digest_time)
-    await callback.message.answer("Введи время в формате <code>HH:MM</code> (UTC). /cancel — отмена.")
+    await callback.message.answer(t("settings.input.digest_time", lang))
     await callback.answer()
 
 
 @router.callback_query(F.data == "set:input:auto_reply_text")
-async def cb_input_auto_reply(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_input_auto_reply(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
     await state.set_state(SettingsStates.waiting_auto_reply_text)
-    await callback.message.answer(
-        "Пришли новый текст автоответа. Будет отправляться, когда ты оффлайн "
-        "(в режиме «заготовка»). /cancel — отмена."
-    )
+    await callback.message.answer(t("settings.input.auto_reply_text", lang))
     await callback.answer()
 
 
 @router.callback_query(F.data == "set:input:news_time")
-async def cb_input_news_time(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_input_news_time(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
     await state.set_state(SettingsStates.waiting_news_time)
-    await callback.message.answer(
-        "Введи время утренних авто-новостей в <code>HH:MM</code> (UTC). /cancel — отмена."
-    )
+    await callback.message.answer(t("settings.input.news_time", lang))
     await callback.answer()
 
 
 @router.callback_query(F.data == "set:noop:news_topics")
-async def cb_noop_news_topics(callback: CallbackQuery) -> None:
-    await callback.answer("Открой /news_topics в меню команд", show_alert=True)
+async def cb_noop_news_topics(callback: CallbackQuery, lang: str) -> None:
+    await callback.answer(t("settings.news_topics_hint", lang), show_alert=True)
 
 
 @router.callback_query(F.data.startswith("set:tz:"))
-async def cb_pick_tz(callback: CallbackQuery) -> None:
+async def cb_pick_tz(callback: CallbackQuery, lang: str) -> None:
     tz_value = callback.data[len("set:tz:"):]
     if not is_valid_tz(tz_value):
-        await callback.answer("Неизвестный TZ", show_alert=True)
+        await callback.answer(t("settings.tz.unknown_alert", lang), show_alert=True)
         return
     async with get_session() as session:
         owner = await get_or_create_user(session, callback.from_user.id)
         owner.settings.timezone = tz_value
-    await callback.answer(f"TZ: {tz_value}")
-    await _refresh_section(callback, "tz")
+    await callback.answer(t("settings.tz.set_alert", lang, tz=tz_value))
+    await _refresh_section(callback, "tz", lang)
 
 
 @router.callback_query(F.data == "set:input:timezone")
-async def cb_input_tz(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_input_tz(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
     await state.set_state(SettingsStates.waiting_timezone)
-    await callback.message.answer(
-        "Введи название часового пояса в формате IANA, например <code>Europe/Moscow</code> или "
-        "<code>Asia/Tashkent</code>. /cancel — отмена."
-    )
+    await callback.message.answer(t("settings.input.timezone", lang))
     await callback.answer()
 
 
-@router.message(SettingsStates.waiting_openai_key)
-async def step_openai_key(message: Message, state: FSMContext) -> None:
+async def _save_key(message: Message, state: FSMContext, lang: str, provider_name: str, provider_cls) -> None:
     key = (message.text or "").strip()
     if not key:
-        await message.answer("Пустой ключ. Повтори или /cancel.")
+        await message.answer(t("settings.empty_key", lang))
         return
     try:
         await message.delete()
     except Exception:
         pass
-    if not await OpenAIProvider(key).validate_key():
-        await message.answer("❌ Ключ не работает. Повтори или /cancel.")
+    if not await provider_cls(key).validate_key():
+        await message.answer(t("settings.key_invalid", lang))
         return
     async with get_session() as session:
         owner = await get_or_create_user(session, message.from_user.id)
-        await upsert_api_key(session, owner, "openai", key)
+        await upsert_api_key(session, owner, provider_name, key)
     await state.clear()
-    await message.answer("✅ OpenAI key сохранён.")
+    await message.answer(t("settings.key_saved", lang, provider="OpenAI" if provider_name == "openai" else "Gemini"))
+
+
+@router.message(SettingsStates.waiting_openai_key)
+async def step_openai_key(message: Message, state: FSMContext, lang: str) -> None:
+    await _save_key(message, state, lang, "openai", OpenAIProvider)
 
 
 @router.message(SettingsStates.waiting_gemini_key)
-async def step_gemini_key(message: Message, state: FSMContext) -> None:
-    key = (message.text or "").strip()
-    if not key:
-        await message.answer("Пустой ключ. Повтори или /cancel.")
-        return
-    try:
-        await message.delete()
-    except Exception:
-        pass
-    if not await GeminiProvider(key).validate_key():
-        await message.answer("❌ Ключ не работает. Повтори или /cancel.")
-        return
-    async with get_session() as session:
-        owner = await get_or_create_user(session, message.from_user.id)
-        await upsert_api_key(session, owner, "gemini", key)
-    await state.clear()
-    await message.answer("✅ Gemini key сохранён.")
+async def step_gemini_key(message: Message, state: FSMContext, lang: str) -> None:
+    await _save_key(message, state, lang, "gemini", GeminiProvider)
 
 
 @router.message(SettingsStates.waiting_digest_time)
-async def step_digest_time(message: Message, state: FSMContext) -> None:
+async def step_digest_time(message: Message, state: FSMContext, lang: str) -> None:
     hm = (message.text or "").strip()
     if not HM_RE.match(hm):
-        await message.answer("Формат HH:MM, например <code>06:30</code>. Повтори или /cancel.")
+        await message.answer(t("settings.bad_time", lang))
         return
     async with get_session() as session:
         owner = await get_or_create_user(session, message.from_user.id)
         owner.settings.digest_time = hm
+        tz = owner.settings.timezone
     await state.clear()
-    await message.answer(f"✅ Время дайджеста: <b>{hm} UTC</b>.")
+    await message.answer(t("settings.digest_time_saved", lang, time=hm, tz=tz_short(tz)))
 
 
 @router.message(SettingsStates.waiting_news_time)
-async def step_news_time(message: Message, state: FSMContext) -> None:
+async def step_news_time(message: Message, state: FSMContext, lang: str) -> None:
     hm = (message.text or "").strip()
     if not HM_RE.match(hm):
-        await message.answer("Формат HH:MM, например <code>07:30</code>. Повтори или /cancel.")
+        await message.answer(t("settings.bad_time", lang))
         return
     async with get_session() as session:
         owner = await get_or_create_user(session, message.from_user.id)
         owner.settings.news_digest_time = hm
         tz = owner.settings.timezone
     await state.clear()
-    await message.answer(f"✅ Время авто-новостей: <b>{hm}</b> · {tz_short(tz)}.")
+    await message.answer(t("settings.news_time_saved", lang, time=hm, tz=tz_short(tz)))
 
 
 @router.message(SettingsStates.waiting_auto_reply_text)
-async def step_auto_reply_text(message: Message, state: FSMContext) -> None:
+async def step_auto_reply_text(message: Message, state: FSMContext, lang: str) -> None:
     text = (message.text or "").strip()
     if not text:
-        await message.answer("Пустой текст. Повтори или /cancel.")
+        await message.answer(t("settings.empty_text", lang))
         return
     if len(text) > 1000:
-        await message.answer("Слишком длинно (макс. 1000 символов). Повтори или /cancel.")
+        await message.answer(t("settings.text_too_long", lang))
         return
     async with get_session() as session:
         owner = await get_or_create_user(session, message.from_user.id)
         owner.settings.auto_reply_text = text
     await state.clear()
-    await message.answer(f"✅ Текст автоответа сохранён:\n<i>«{text}»</i>")
+    await message.answer(t("settings.auto_reply_text_saved", lang, text=text))
 
 
 @router.message(SettingsStates.waiting_timezone)
-async def step_timezone(message: Message, state: FSMContext) -> None:
+async def step_timezone(message: Message, state: FSMContext, lang: str) -> None:
     tz_value = (message.text or "").strip()
     if not is_valid_tz(tz_value):
-        await message.answer(
-            "Не нашёл такой TZ. Используй IANA-формат, например <code>Europe/Moscow</code>. "
-            "Список: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones — "
-            "колонка «TZ identifier». /cancel — отмена."
-        )
+        await message.answer(t("settings.tz_not_found", lang))
         return
     async with get_session() as session:
         owner = await get_or_create_user(session, message.from_user.id)
         owner.settings.timezone = tz_value
     await state.clear()
-    await message.answer(f"✅ Часовой пояс: <b>{tz_short(tz_value)}</b>")
+    await message.answer(t("settings.tz_saved", lang, tz=tz_short(tz_value)))

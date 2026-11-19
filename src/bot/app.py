@@ -5,6 +5,9 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
 
+from src.bot.commands import register_commands
+from src.bot.errors import router as errors_router
+from src.bot.middleware import LanguageMiddleware
 from src.bot.handlers import (
     catchup_cmd,
     chat_cmd,
@@ -38,7 +41,10 @@ async def run_bot(userbot_manager: UserbotManager) -> None:
     dp = Dispatcher(storage=MemoryStorage())
 
     dp["userbot_manager"] = userbot_manager
+    dp.message.outer_middleware(LanguageMiddleware())
+    dp.callback_query.outer_middleware(LanguageMiddleware())
 
+    dp.include_router(errors_router)
     dp.include_router(start.router)
     dp.include_router(login.router)
     dp.include_router(settings_handlers.router)
@@ -56,6 +62,11 @@ async def run_bot(userbot_manager: UserbotManager) -> None:
 
     me = await bot.get_me()
     logger.info("Control bot started as @%s", me.username)
+
+    try:
+        await register_commands(bot)
+    except Exception:
+        logger.exception("set_my_commands failed")
 
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())

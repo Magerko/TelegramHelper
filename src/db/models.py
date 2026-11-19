@@ -50,6 +50,10 @@ class UserSettings(Base):
     transcription_mode: Mapped[str] = mapped_column(String(16), default="local")  # local | api | hybrid
     auto_reply_cooldown_min: Mapped[int] = mapped_column(Integer, default=30)
     auto_reply_mode: Mapped[str] = mapped_column(String(8), default="static")  # static | smart
+    # smart replies go only to Telegram contacts ("contacts") or to people on my allowlist ("allowlist")
+    auto_reply_smart_scope: Mapped[str] = mapped_column(String(12), default="contacts")
+    # interface language; empty until the first message, then taken from Telegram language_code
+    language: Mapped[str] = mapped_column(String(5), default="")
     auto_reply_text: Mapped[str] = mapped_column(
         Text,
         default="Сейчас не у телефона, отвечу как только смогу.",
@@ -104,6 +108,7 @@ class Contact(Base):
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)  # лежит в архиве в Telegram
     is_news_source: Mapped[bool] = mapped_column(Boolean, default=False)  # помеченные для /news каналы
+    smart_reply_allowed: Mapped[bool] = mapped_column(Boolean, default=False)  # allowlist for smart auto-reply
     display_name: Mapped[str] = mapped_column(String(256))
     username: Mapped[str | None] = mapped_column(String(128), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
