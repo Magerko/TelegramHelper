@@ -1,6 +1,6 @@
 """Авто-ответ оффлайн. Жёсткие правила: только входящие в ЛС от людей (не боты),
 только если включено и владелец действительно оффлайн (или статус скрыт),
-один ответ на контакт раз в COOLDOWN_MINUTES."""
+один ответ на контакт раз в auto_reply_cooldown_min минут (настройка владельца)."""
 from __future__ import annotations
 
 import logging
@@ -34,7 +34,7 @@ from src.llm.router import build_provider
 logger = logging.getLogger(__name__)
 
 
-COOLDOWN_MINUTES = 30
+DEFAULT_COOLDOWN_MINUTES = 30
 CONTEXT_LIMIT = 20
 
 
@@ -62,8 +62,15 @@ async def _is_offline(client: TelegramClient) -> bool:
         return False
 
 
-async def _recently_replied(owner_id: int, peer_id: int) -> bool:
-    threshold = datetime.utcnow() - timedelta(minutes=COOLDOWN_MINUTES)
+def effective_cooldown(minutes: int | None) -> int:
+    # 0 would mean "answer every message", which looks like spam from a personal account
+    if minutes is None:
+        return DEFAULT_COOLDOWN_MINUTES
+    return max(1, int(minutes))
+
+
+async def _recently_replied(owner_id: int, peer_id: int, cooldown_min: int) -> bool:
+    threshold = datetime.utcnow() - timedelta(minutes=effective_cooldown(cooldown_min))
     async with get_session() as session:
         result = await session.execute(
             select(AutoReplyLog)
@@ -165,7 +172,10 @@ async def _make_handler(client: TelegramClient, owner_telegram_id: int):
 
             if not await _is_offline(client):
                 return
-            if await _recently_replied(owner.id, sender.id):
+            async with get_session() as session:
+                owner = await get_or_create_user(session, owner_telegram_id)
+                cooldown_min = owner.settings.auto_reply_cooldown_min
+            if await _recently_replied(owner.id, sender.id, cooldown_min):
                 return
 
             incoming_text = msg.text or msg.message or ""
