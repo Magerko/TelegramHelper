@@ -33,12 +33,18 @@ from src.userbot.manager import UserbotManager
 logger = logging.getLogger(__name__)
 
 
-async def run_bot(userbot_manager: UserbotManager) -> None:
+def create_bot() -> Bot:
+    """Created before the userbots are restored, so that their handlers can reach the owner from the start."""
     bot = Bot(
         token=settings.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     notifier.attach(bot)
+    return bot
+
+
+async def run_bot(userbot_manager: UserbotManager, bot: Bot | None = None) -> None:
+    bot = bot or create_bot()
 
     dp = Dispatcher(storage=MemoryStorage())
 

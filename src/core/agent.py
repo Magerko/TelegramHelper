@@ -153,7 +153,7 @@ def _safe_parse(raw: str) -> dict[str, Any]:
         if isinstance(parsed, dict) and isinstance(parsed.get("intent"), str):
             return parsed
     except Exception:
-        logger.warning("agent: bad JSON: %r", raw[:200])
+        logger.warning("agent: the model returned invalid JSON (%d characters)", len(raw))
     return {"intent": "unknown"}
 
 

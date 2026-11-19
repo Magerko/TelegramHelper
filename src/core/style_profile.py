@@ -45,7 +45,7 @@ def _parse_json_safe(text: str) -> dict:
     try:
         return json.loads(text)
     except Exception:
-        logger.warning("Style profile JSON parse failed, using empty: %r", text[:120])
+        logger.warning("Style profile JSON parse failed, using empty (%d characters)", len(text))
         return {}
 
 

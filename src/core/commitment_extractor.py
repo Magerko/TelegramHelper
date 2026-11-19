@@ -39,7 +39,7 @@ def _parse_json_array(text: str) -> list[dict]:
         parsed = json.loads(text)
         return parsed if isinstance(parsed, list) else []
     except Exception:
-        logger.warning("Commitments JSON parse failed: %r", text[:120])
+        logger.warning("Commitments JSON parse failed (%d characters)", len(text))
         return []
 
 

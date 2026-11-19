@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from src.bot.app import run_bot
+from src.bot.app import create_bot, run_bot
 from src.core.auto_sync import auto_sync_loop
 from src.core.digest import digest_scheduler_loop
 from src.core.news import news_scheduler_loop
@@ -25,6 +25,7 @@ async def main() -> None:
     await init_db()
     await vector_store.ensure_schema()
 
+    bot = create_bot()  # the notifier must be attached before any userbot handler can fire
     userbot_manager = UserbotManager()
     await userbot_manager.restore_all()
 
@@ -39,7 +40,7 @@ async def main() -> None:
     ]
 
     try:
-        await run_bot(userbot_manager)
+        await run_bot(userbot_manager, bot)
     finally:
         for t in bg_tasks:
             t.cancel()
