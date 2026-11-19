@@ -151,9 +151,13 @@ async def build_news_digest(
 
     # формируем выжимку для LLM
     lines = []
+    post_links: set[str] = set()
     for p in relevant:
         when = p["date"].strftime("%Y-%m-%d %H:%M") if p["date"] else "?"
-        link_tail = f" (https://t.me/{p['channel_username']}/{p['message_id']})" if p["channel_username"] else ""
+        link = f"https://t.me/{p['channel_username']}/{p['message_id']}" if p["channel_username"] else ""
+        if link:
+            post_links.add(link)
+        link_tail = f" ({link})" if link else ""
         lines.append(f"[{when}] <{p['channel_name']}>{link_tail}\n{p['text'][:1200]}")
     body = "\n\n---\n\n".join(lines)
 
@@ -170,7 +174,8 @@ async def build_news_digest(
         ],
         heavy=heavy,
     )
-    return sanitize_html(raw)
+    # only links to the posts that were actually passed to the model stay clickable
+    return sanitize_html(raw, allowed_links=post_links)
 
 
 async def news_scheduler_loop() -> None:
