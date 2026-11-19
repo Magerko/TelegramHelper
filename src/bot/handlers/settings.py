@@ -1,4 +1,5 @@
 """/settings — главное меню и разделы. callback_data: set:sec / set:tog / set:choose / set:input."""
+import html
 import re
 
 from aiogram import F, Router
@@ -8,6 +9,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from src.bot import setting_confirm
 from src.bot.filters import OwnerOnly
 from src.bot.states import SettingsStates
 from src.config import settings as app_settings
@@ -563,11 +565,15 @@ async def step_auto_reply_text(message: Message, state: FSMContext, lang: str) -
     if len(text) > 1000:
         await message.answer(t("settings.text_too_long", lang))
         return
+    await state.clear()
+    if setting_confirm.text_is_risky("auto_reply_text", text):
+        # it goes out in the owner's name without anyone looking at it: ask before saving a link or payment details
+        await setting_confirm.ask(message, "auto_reply_text", text, lang)
+        return
     async with get_session() as session:
         owner = await get_or_create_user(session, message.from_user.id)
         owner.settings.auto_reply_text = text
-    await state.clear()
-    await message.answer(t("settings.auto_reply_text_saved", lang, text=text))
+    await message.answer(t("settings.auto_reply_text_saved", lang, text=html.escape(text)))
 
 
 @router.message(SettingsStates.waiting_timezone)

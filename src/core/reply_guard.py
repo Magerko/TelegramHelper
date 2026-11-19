@@ -33,15 +33,20 @@ _PATTERNS = (_URL, _MENTION, _LONG_NUMBER, _IBAN, _WALLET, _CODE_NUMBER, _MONEY_
 MAX_REPLY_CHARS = 600
 
 
+def contains_risky_content(text: str) -> bool:
+    """True when the text has links, payment details, money requests or codes."""
+    if _CODE_WORD.search(text) and _DIGITS.search(text):
+        return True
+    return any(p.search(text) for p in _PATTERNS)
+
+
 def is_reply_safe(text: str) -> bool:
-    """False when the text has links, payment details, money requests or codes."""
+    """False when the text is empty, too long or contains something risky."""
     if not text or not text.strip():
         return False
     if len(text) > MAX_REPLY_CHARS:
         return False
-    if _CODE_WORD.search(text) and _DIGITS.search(text):
-        return False
-    return not any(p.search(text) for p in _PATTERNS)
+    return not contains_risky_content(text)
 
 
 def new_boundary() -> str:

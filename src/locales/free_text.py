@@ -1,5 +1,32 @@
 MESSAGES = {
     # ---- setting value errors ----
+    "ft.fwd_no_key": {
+        "en": "A forwarded message: add an LLM key in /settings and I will retell it. I never treat forwarded text as a command.",
+        "ru": "Пересланное сообщение: добавь LLM-ключ в /settings, и я его перескажу. Пересланный текст я никогда не выполняю как команду.",
+        "uk": "Переслане повідомлення: додай LLM-ключ у /settings, і я його перекажу. Пересланий текст я ніколи не виконую як команду.",
+        "zh": "转发的消息：请在 /settings 中添加 LLM 密钥，我会为你转述。转发的文字我绝不会当作命令执行。",
+    },
+    "ft.fwd_summary": {
+        "en": "↪ <b>Forwarded message</b> (retold, not executed):\n\n{body}",
+        "ru": "↪ <b>Пересланное сообщение</b> (пересказ, не исполняется):\n\n{body}",
+        "uk": "↪ <b>Переслане повідомлення</b> (переказ, не виконується):\n\n{body}",
+        "zh": "↪ <b>转发的消息</b>（仅转述，不会执行）：\n\n{body}",
+    },
+    "confirm.setting": {
+        "en": "⚠ <b>Change a sensitive setting?</b>\n<b>{key}</b> → <code>{value}</code>{warning}",
+        "ru": "⚠ <b>Изменить важную настройку?</b>\n<b>{key}</b> → <code>{value}</code>{warning}",
+        "uk": "⚠ <b>Змінити важливе налаштування?</b>\n<b>{key}</b> → <code>{value}</code>{warning}",
+        "zh": "⚠ <b>要修改重要设置吗？</b>\n<b>{key}</b> → <code>{value}</code>{warning}",
+    },
+    "confirm.risky_text": {
+        "en": "\n\n⚠ This text contains a link, payment details, a money request or a code. Auto-replies go out in your name without your review. Save it anyway?",
+        "ru": "\n\n⚠ В этом тексте есть ссылка, реквизиты, просьба о деньгах или код. Авто-ответы уходят от твоего имени без твоей проверки. Всё равно сохранить?",
+        "uk": "\n\n⚠ У цьому тексті є посилання, реквізити, прохання про гроші або код. Автовідповіді йдуть від твого імені без твоєї перевірки. Усе одно зберегти?",
+        "zh": "\n\n⚠ 这段文字含有链接、收款信息、要钱内容或验证码。自动回复会以你的名义发出，且不经你审阅。仍要保存吗？",
+    },
+    "confirm.btn.apply": {"en": "✅ Apply", "ru": "✅ Применить", "uk": "✅ Застосувати", "zh": "✅ 应用"},
+    "confirm.applied": {"en": "✅ Updated: <b>{key}</b>", "ru": "✅ Обновлено: <b>{key}</b>", "uk": "✅ Оновлено: <b>{key}</b>", "zh": "✅ 已更新：<b>{key}</b>"},
+    "confirm.declined": {"en": "❌ Not changed.", "ru": "❌ Не изменено.", "uk": "❌ Не змінено.", "zh": "❌ 未更改。"},
     "ft.err.bool": {"en": "expected true/false", "ru": "ожидаю true/false", "uk": "очікую true/false", "zh": "需要 true/false"},
     "ft.err.int": {"en": "expected an integer", "ru": "ожидаю целое число", "uk": "очікую ціле число", "zh": "需要整数"},
     "ft.err.str": {"en": "expected a string", "ru": "ожидаю строку", "uk": "очікую рядок", "zh": "需要字符串"},

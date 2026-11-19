@@ -7,6 +7,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 
 from src.bot.commands import register_commands
 from src.bot.errors import router as errors_router
+from src.bot.setting_confirm import router as setting_confirm_router
 from src.bot.middleware import LanguageMiddleware
 from src.bot.handlers import (
     catchup_cmd,
@@ -46,6 +47,7 @@ async def run_bot(userbot_manager: UserbotManager) -> None:
     dp.callback_query.outer_middleware(LanguageMiddleware())
 
     dp.include_router(errors_router)
+    dp.include_router(setting_confirm_router)
     dp.include_router(start.router)
     dp.include_router(login.router)
     dp.include_router(settings_handlers.router)
