@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from telethon import TelegramClient
 
 from src.config import settings as app_settings
+from src.core.llm_errors import report_llm_error
 from src.core.notifier import notifier
 from src.core.text_sanitizer import sanitize_html
 from src.core.timeutil import now_in_tz
@@ -16,6 +17,7 @@ from src.db.models import Contact, User
 from src.db.repo import get_or_create_user, list_contacts, list_news_topics
 from src.db.session import get_session
 from src.llm.base import ChatMessage, LLMProvider
+from src.llm.errors import ModelUnavailableError
 
 
 logger = logging.getLogger(__name__)
@@ -117,21 +119,21 @@ async def build_news_digest(
     if not posts:
         return f"За последние {hours}ч в твоих каналах постов не нашёл."
 
-    # embedding темы
+    # topic and posts go out in one batched request instead of one request per post
+    topic_vec = None
+    post_vecs: list[list[float]] = []
     try:
-        topic_vec = await provider.embed(topic)
+        vectors = await provider.embed_many([topic] + [p["text"][:1500] for p in posts])
+        topic_vec, post_vecs = vectors[0], vectors[1:]
+    except ModelUnavailableError as exc:
+        await report_llm_error(exc)
     except Exception:
-        logger.exception("embed topic failed")
-        topic_vec = None
+        logger.exception("embedding topic and posts failed")
 
-    if topic_vec is not None:
-        scored: list[tuple[float, dict]] = []
-        for p in posts:
-            try:
-                v = await provider.embed(p["text"][:1500])
-                scored.append((_cosine(topic_vec, v), p))
-            except Exception:
-                continue
+    if topic_vec is not None and len(post_vecs) == len(posts):
+        scored: list[tuple[float, dict]] = [
+            (_cosine(topic_vec, v), p) for v, p in zip(post_vecs, posts)
+        ]
         scored.sort(key=lambda x: x[0], reverse=True)
         # отсекаем шум: оставляем хотя бы топ-N с положительным сходством
         relevant = [p for s, p in scored if s > 0.15][:top_k]

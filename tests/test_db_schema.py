@@ -41,3 +41,9 @@ async def test_old_trigger_is_replaced_on_init(db):
     async with engine.connect() as conn:
         sql = (await conn.execute(text("SELECT sql FROM sqlite_master WHERE name='messages_fts_au'"))).scalar_one()
     assert "UPDATE OF" in sql
+
+
+async def test_sqlite_runs_in_wal_mode_with_busy_timeout(db):
+    async with engine.connect() as conn:
+        assert (await conn.execute(text("PRAGMA journal_mode"))).scalar_one() == "wal"
+        assert (await conn.execute(text("PRAGMA busy_timeout"))).scalar_one() >= 5000
