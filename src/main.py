@@ -6,6 +6,7 @@ from src.core.auto_sync import auto_sync_loop
 from src.core.digest import digest_scheduler_loop
 from src.core.news import news_scheduler_loop
 from src.core.reminders import reminders_loop
+from src.core.supervisor import supervise
 from src.core.vector_store import vector_store
 from src.db.session import init_db
 from src.userbot.manager import UserbotManager
@@ -27,11 +28,14 @@ async def main() -> None:
     userbot_manager = UserbotManager()
     await userbot_manager.restore_all()
 
+    loops = {
+        "digest-scheduler": digest_scheduler_loop,
+        "reminders-loop": reminders_loop,
+        "news-scheduler": news_scheduler_loop,
+        "auto-sync": auto_sync_loop,
+    }
     bg_tasks = [
-        asyncio.create_task(digest_scheduler_loop(), name="digest-scheduler"),
-        asyncio.create_task(reminders_loop(), name="reminders-loop"),
-        asyncio.create_task(news_scheduler_loop(), name="news-scheduler"),
-        asyncio.create_task(auto_sync_loop(), name="auto-sync"),
+        asyncio.create_task(supervise(name, factory), name=name) for name, factory in loops.items()
     ]
 
     try:
