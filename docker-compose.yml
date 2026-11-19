@@ -3,6 +3,12 @@ services:
     build: .
     container_name: telegram-assistant
     restart: unless-stopped
+    # not root; ./data must be writable for this uid (see "Updating" in the README)
+    user: "${APP_UID:-10001}:${APP_GID:-10001}"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     env_file:
       - .env
     environment:
