@@ -9,7 +9,7 @@ from src.core.notifier import notifier
 from src.core.text_sanitizer import sanitize_html
 from src.core.timeutil import fmt_local, now_in_tz
 from src.db.models import AutoReplyLog, Commitment, Message, User
-from src.db.repo import get_or_create_user, list_open_commitments
+from src.db.repo import get_or_create_user, list_contacts, list_open_commitments
 from src.db.session import get_session
 from src.i18n import get_lang, lang_instruction, t
 from src.llm.base import ChatMessage
@@ -35,6 +35,12 @@ async def _gather_payload(owner: User) -> dict:
     since = datetime.utcnow() - timedelta(hours=14)
 
     async with get_session() as session:
+        # chats in the Telegram archive stay out of the digest while "ignore archive" is on
+        hidden: set[int] = set()
+        if owner.settings.ignore_archived:
+            contacts = await list_contacts(session, owner, include_bots=True, include_archived=True)
+            hidden = {c.peer_id for c in contacts if c.is_archived}
+
         # входящие за период
         incoming_result = await session.execute(
             select(Message)
@@ -46,7 +52,7 @@ async def _gather_payload(owner: User) -> dict:
             .order_by(Message.date.desc())
             .limit(200)
         )
-        incoming = list(incoming_result.scalars().all())
+        incoming = [m for m in incoming_result.scalars().all() if m.peer_id not in hidden]
 
         # сгруппировать по peer и взять только тех, где после последнего входящего нет моего ответа
         by_peer: dict[int, list[Message]] = {}
@@ -70,14 +76,14 @@ async def _gather_payload(owner: User) -> dict:
                 snippet = (last_in.transcript or last_in.text or last_in.extracted_text or "")[:200]
                 waiting.append((peer_id, last_in.sender_name, snippet))
 
-        mine = await list_open_commitments(session, owner, direction="mine")
-        theirs = await list_open_commitments(session, owner, direction="theirs")
+        mine = [c for c in await list_open_commitments(session, owner, direction="mine") if c.peer_id not in hidden]
+        theirs = [c for c in await list_open_commitments(session, owner, direction="theirs") if c.peer_id not in hidden]
 
         autoreplies_result = await session.execute(
             select(AutoReplyLog)
             .where(AutoReplyLog.user_id == owner.id, AutoReplyLog.created_at >= since)
         )
-        autoreplies = list(autoreplies_result.scalars().all())
+        autoreplies = [a for a in autoreplies_result.scalars().all() if a.peer_id not in hidden]
 
     now = datetime.utcnow()
     soon = now + timedelta(hours=24)
