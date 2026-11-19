@@ -49,6 +49,9 @@ class UserSettings(Base):
     digest_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     transcription_mode: Mapped[str] = mapped_column(String(16), default="local")  # local | api | hybrid
     auto_reply_cooldown_min: Mapped[int] = mapped_column(Integer, default=30)
+    # hard daily caps on automatic replies: per contact and overall
+    auto_reply_daily_per_peer: Mapped[int] = mapped_column(Integer, default=3)
+    auto_reply_daily_total: Mapped[int] = mapped_column(Integer, default=30)
     auto_reply_mode: Mapped[str] = mapped_column(String(8), default="static")  # static | smart
     # smart replies go only to Telegram contacts ("contacts") or to people on my allowlist ("allowlist")
     auto_reply_smart_scope: Mapped[str] = mapped_column(String(12), default="contacts")

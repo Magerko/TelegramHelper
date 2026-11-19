@@ -11,6 +11,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from src.bot.filters import OwnerOnly
 from src.bot.states import SettingsStates
 from src.config import settings as app_settings
+from src.core.setting_limits import NUMERIC_RANGES, clamp
 from src.core.timeutil import TZ_PRESETS, is_valid_tz, tz_short
 from src.db.repo import get_api_key, get_or_create_user, upsert_api_key
 from src.db.session import get_session
@@ -133,11 +134,7 @@ CHOICE_KEYS = {
     "language": set(SUPPORTED),
 }
 
-NUMERIC_KEYS = {
-    "auto_reply_cooldown_min",
-    "reminder_lead_hours",
-    "news_window_hours",
-}
+NUMERIC_KEYS = set(NUMERIC_RANGES)
 
 
 @router.callback_query(F.data.startswith("set:tog:"))
@@ -168,7 +165,7 @@ async def cb_choose(callback: CallbackQuery, lang: str) -> None:
             lang = value  # the screen below must already speak the new language
     elif key in NUMERIC_KEYS:
         try:
-            ivalue = max(0, int(value))
+            ivalue = clamp(key, int(value))
         except ValueError:
             await callback.answer(t("settings.invalid_number", lang), show_alert=True)
             return
@@ -187,6 +184,8 @@ def _section_for_key(key: str) -> str:
         "language": "language",
         "auto_reply_enabled": "auto_reply",
         "auto_reply_cooldown_min": "auto_reply",
+        "auto_reply_daily_per_peer": "auto_reply",
+        "auto_reply_daily_total": "auto_reply",
         "auto_reply_mode": "auto_reply",
         "auto_reply_smart_scope": "auto_reply",
         "auto_reply_text": "auto_reply",
@@ -261,7 +260,7 @@ async def _render_section(telegram_id: int, section: str, lang: str) -> tuple[st
             scope=t(f"settings.scope.{s.auto_reply_smart_scope}", lang),
             cooldown=s.auto_reply_cooldown_min,
             snippet=snippet,
-        )
+        ) + t("settings.auto_reply.limits", lang, per_peer=s.auto_reply_daily_per_peer, total=s.auto_reply_daily_total)
         kb.row(InlineKeyboardButton(
             text=f"{_check(s.auto_reply_enabled)} {t('settings.btn.ar_enable', lang)}",
             callback_data="set:tog:auto_reply_enabled",
@@ -295,6 +294,18 @@ async def _render_section(telegram_id: int, section: str, lang: str) -> tuple[st
                 text=_mark(s.auto_reply_cooldown_min == m) + f"{m}{t('settings.unit.min', lang)}",
                 callback_data=f"set:choose:auto_reply_cooldown_min:{m}",
             ) for m in (5, 15, 30, 60)
+        ])
+        kb.row(*[
+            InlineKeyboardButton(
+                text=_mark(s.auto_reply_daily_per_peer == n) + t("settings.btn.limit_peer", lang, n=n),
+                callback_data=f"set:choose:auto_reply_daily_per_peer:{n}",
+            ) for n in (1, 3, 5, 10)
+        ])
+        kb.row(*[
+            InlineKeyboardButton(
+                text=_mark(s.auto_reply_daily_total == n) + t("settings.btn.limit_total", lang, n=n),
+                callback_data=f"set:choose:auto_reply_daily_total:{n}",
+            ) for n in (10, 30, 100)
         ])
         kb.row(*_back_row(lang))
 

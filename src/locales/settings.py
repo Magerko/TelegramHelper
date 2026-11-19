@@ -150,6 +150,14 @@ MESSAGES = {
             "固定文本：\n<i>「{snippet}」</i>"
         ),
     },
+    "settings.auto_reply.limits": {
+        "en": "\nDaily limit: <b>{per_peer}</b> per contact, <b>{total}</b> overall",
+        "ru": "\nДневной лимит: <b>{per_peer}</b> на контакт, <b>{total}</b> всего",
+        "uk": "\nДобовий ліміт: <b>{per_peer}</b> на контакт, <b>{total}</b> усього",
+        "zh": "\n每日上限：每个联系人 <b>{per_peer}</b> 条，总计 <b>{total}</b> 条",
+    },
+    "settings.btn.limit_peer": {"en": "{n}/contact/day", "ru": "{n}/контакт/день", "uk": "{n}/контакт/день", "zh": "{n}条/人/天"},
+    "settings.btn.limit_total": {"en": "{n}/day total", "ru": "{n}/день всего", "uk": "{n}/день усього", "zh": "共{n}条/天"},
     "settings.scope.contacts": {"en": "Telegram contacts", "ru": "контакты Telegram", "uk": "контакти Telegram", "zh": "Telegram 联系人"},
     "settings.scope.allowlist": {"en": "allowlist only (/smart_allow)", "ru": "только список (/smart_allow)", "uk": "лише список (/smart_allow)", "zh": "仅名单（/smart_allow）"},
     "settings.btn.ar_enable": {"en": "Enable auto-reply", "ru": "Включить авто-ответ", "uk": "Увімкнути автовідповідь", "zh": "启用自动回复"},

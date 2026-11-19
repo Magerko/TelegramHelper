@@ -6,6 +6,7 @@ MESSAGES = {
     "ft.err.hm": {"en": "expected a time as HH:MM", "ru": "ожидаю время в формате HH:MM", "uk": "очікую час у форматі HH:MM", "zh": "需要 HH:MM 格式的时间"},
     "ft.err.tz": {"en": "no such IANA time zone", "ru": "не нашёл такой IANA timezone", "uk": "не знайшов такого IANA-часового поясу", "zh": "找不到该 IANA 时区"},
     "ft.err.choice": {"en": "allowed values: {options}", "ru": "допустимые значения: {options}", "uk": "допустимі значення: {options}", "zh": "可用的值：{options}"},
+    "ft.err.range": {"en": "allowed range: {options}", "ru": "допустимый диапазон: {options}", "uk": "допустимий діапазон: {options}", "zh": "允许范围：{options}"},
     "ft.err.type": {"en": "unknown type", "ru": "неизвестный тип", "uk": "невідомий тип", "zh": "未知类型"},
     "ft.set_unknown_key": {"en": "I cannot change “{key}”.", "ru": "Не умею менять «{key}».", "uk": "Не вмію змінювати «{key}».", "zh": "我无法修改“{key}”。"},
     "ft.set_bad_value": {

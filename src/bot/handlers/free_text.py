@@ -13,6 +13,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from src.bot.filters import OwnerOnly
 from src.config import settings as app_settings
 from src.core.agent import route_intent
+from src.core.setting_limits import NUMERIC_RANGES, in_range
 from src.core.chat_service import load_chat
 from src.core.commitment_extractor import extract_and_save_commitments
 from src.core.contact_resolver import resolve
@@ -58,6 +59,8 @@ SETTING_FIELDS: dict[str, str] = {
     "language":                   "choice:" + ",".join(SUPPORTED),
     "auto_reply_text":            "str",
     "auto_reply_cooldown_min":    "int",
+    "auto_reply_daily_per_peer":  "int",
+    "auto_reply_daily_total":     "int",
     "digest_enabled":             "bool",
     "digest_time":                "hm",
     "news_enabled":               "bool",
@@ -80,7 +83,7 @@ _TRUE_WORDS = {"true", "yes", "on", "1", "вкл", "да", "увімк", "так
 _FALSE_WORDS = {"false", "no", "off", "0", "выкл", "нет", "вимк", "ні", "关", "否"}
 
 
-def _coerce_setting_value(spec: str, raw):
+def _coerce_setting_value(spec: str, raw, key: str | None = None):
     if spec == "bool":
         if isinstance(raw, bool):
             return raw, None
@@ -91,9 +94,13 @@ def _coerce_setting_value(spec: str, raw):
         return None, "ft.err.bool"
     if spec == "int":
         try:
-            return int(raw), None
-        except (TypeError, ValueError):
+            value = int(raw)
+        except (TypeError, ValueError, OverflowError):
             return None, "ft.err.int"
+        if key in NUMERIC_RANGES and not in_range(key, value):
+            lo, hi = NUMERIC_RANGES[key]
+            return None, f"ft.err.range:{lo}..{hi}"
+        return value, None
     if spec == "str":
         if not isinstance(raw, str) or not raw.strip():
             return None, "ft.err.str"
@@ -410,7 +417,7 @@ async def _exec_set_setting(intent, message, lang: str) -> None:
     if spec is None:
         await message.answer(t("ft.set_unknown_key", lang, key=html.escape(key)))
         return
-    validated, err = _coerce_setting_value(spec, value)
+    validated, err = _coerce_setting_value(spec, value, key)
     if err:
         name, _, arg = err.partition(":")
         await message.answer(t("ft.set_bad_value", lang, key=html.escape(key), error=t(name, lang, options=arg)))

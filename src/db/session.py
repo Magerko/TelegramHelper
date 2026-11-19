@@ -94,6 +94,8 @@ _NEW_COLUMNS: list[tuple[str, str, str]] = [
     ("user_settings", "language", "VARCHAR(5) NOT NULL DEFAULT 'ru'"),
     ("user_settings", "auto_reply_smart_scope", "VARCHAR(12) NOT NULL DEFAULT 'contacts'"),
     ("contacts", "smart_reply_allowed", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("user_settings", "auto_reply_daily_per_peer", "INTEGER NOT NULL DEFAULT 3"),
+    ("user_settings", "auto_reply_daily_total", "INTEGER NOT NULL DEFAULT 30"),
 ]
 
 

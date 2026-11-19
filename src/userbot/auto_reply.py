@@ -11,7 +11,7 @@ import html
 import logging
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from telethon import TelegramClient, events
 from telethon.tl.custom import Message as TgMessage
 from telethon.tl.types import (
@@ -23,6 +23,7 @@ from telethon.tl.types import (
 from src.core.chat_service import load_chat, message_to_text
 from src.core.llm_errors import report_llm_error
 from src.core.notifier import notifier
+from src.core.setting_limits import clamp
 from src.core.reply_guard import (
     is_reply_safe,
     new_boundary,
@@ -63,10 +64,31 @@ AUTO_REPLY_SYSTEM_BASE = (
 
 
 def effective_cooldown(minutes: int | None) -> int:
-    # 0 would mean "answer every message", which looks like spam from a personal account
+    # 0 would mean "answer every message", which looks like spam from a personal account;
+    # huge values overflow timedelta, so the range is enforced on read as well as on write
     if minutes is None:
         return DEFAULT_COOLDOWN_MINUTES
-    return max(1, int(minutes))
+    return clamp("auto_reply_cooldown_min", minutes)
+
+
+# One handler run per chat at a time: a burst of messages would otherwise all pass the cooldown
+# check before the first reply is logged.
+_peer_locks: dict[tuple[int, int], asyncio.Lock] = {}
+
+
+def _peer_lock(owner_telegram_id: int, peer_id: int) -> asyncio.Lock:
+    return _peer_locks.setdefault((owner_telegram_id, peer_id), asyncio.Lock())
+
+
+async def daily_limit_reached(owner_id: int, peer_id: int, per_peer: int, total: int) -> bool:
+    since = datetime.utcnow() - timedelta(hours=24)
+    async with get_session() as session:
+        base = select(func.count()).select_from(AutoReplyLog).where(
+            AutoReplyLog.user_id == owner_id, AutoReplyLog.created_at >= since,
+        )
+        overall = (await session.execute(base)).scalar_one()
+        for_peer = (await session.execute(base.where(AutoReplyLog.peer_id == peer_id))).scalar_one()
+    return for_peer >= per_peer or overall >= total
 
 
 def choose_mode(mode: str, scope: str, *, is_contact: bool, allowlisted: bool) -> str:
@@ -184,7 +206,7 @@ async def _build_reply_text(
 async def _make_handler(client: TelegramClient, owner_telegram_id: int):
     """Возвращает event handler, замкнутый на owner_telegram_id."""
 
-    async def handler(event: events.NewMessage.Event) -> None:
+    async def handle(event: events.NewMessage.Event) -> None:
         try:
             msg: TgMessage = event.message
             if msg.out:
@@ -222,7 +244,12 @@ async def _make_handler(client: TelegramClient, owner_telegram_id: int):
             async with get_session() as session:
                 owner = await get_or_create_user(session, owner_telegram_id)
                 cooldown_min = owner.settings.auto_reply_cooldown_min
+                per_peer = owner.settings.auto_reply_daily_per_peer
+                total = owner.settings.auto_reply_daily_total
             if await _recently_replied(owner.id, sender.id, cooldown_min):
+                return
+            if await daily_limit_reached(owner.id, sender.id, per_peer, total):
+                logger.info("auto-reply: daily limit reached, staying silent")
                 return
 
             incoming_text = msg.text or msg.message or ""
@@ -291,6 +318,11 @@ async def _make_handler(client: TelegramClient, owner_telegram_id: int):
             )
         except Exception:
             logger.exception("auto-reply handler failed")
+
+    async def handler(event: events.NewMessage.Event) -> None:
+        chat_key = getattr(event, "chat_id", None) or getattr(event.message, "sender_id", None) or 0
+        async with _peer_lock(owner_telegram_id, chat_key):
+            await handle(event)
 
     return handler
 
