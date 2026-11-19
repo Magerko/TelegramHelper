@@ -38,8 +38,10 @@ _FTS_SETUP = [
         VALUES('delete', old.id, old.text, old.transcript, old.extracted_text, old.sender_name);
     END;
     """,
+    # Only content columns re-trigger FTS: flag updates (indexed_in_vector) must not rewrite the index.
     """
-    CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE ON messages BEGIN
+    CREATE TRIGGER IF NOT EXISTS messages_fts_au
+    AFTER UPDATE OF text, transcript, extracted_text, sender_name ON messages BEGIN
         INSERT INTO messages_fts(messages_fts, rowid, text, transcript, extracted_text, sender_name)
         VALUES('delete', old.id, old.text, old.transcript, old.extracted_text, old.sender_name);
         INSERT INTO messages_fts(rowid, text, transcript, extracted_text, sender_name)
@@ -49,12 +51,57 @@ _FTS_SETUP = [
 ]
 
 
+_META_SETUP = """
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+)
+"""
+
+# create_all() never alters existing tables, so columns added after the first release
+# are listed here and added with ALTER TABLE on startup.
+_NEW_COLUMNS: list[tuple[str, str, str]] = []
+
+
+def _add_missing_columns(sync_conn) -> None:
+    for table, column, ddl in _NEW_COLUMNS:
+        existing = {row[1] for row in sync_conn.execute(text(f"PRAGMA table_info({table})"))}
+        if column not in existing:
+            sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+
+
+async def get_meta(key: str) -> str | None:
+    async with engine.connect() as conn:
+        row = (await conn.execute(text("SELECT value FROM app_meta WHERE key = :k"), {"k": key})).first()
+    return row[0] if row else None
+
+
+async def set_meta(key: str, value: str) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO app_meta(key, value) VALUES (:k, :v) "
+                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value"),
+            {"k": key, "v": value},
+        )
+
+
+async def reset_indexed_flags() -> int:
+    """Marks every message as not yet embedded; returns how many were reset."""
+    async with engine.begin() as conn:
+        result = await conn.execute(text("UPDATE messages SET indexed_in_vector = 0 WHERE indexed_in_vector = 1"))
+    return result.rowcount or 0
+
+
 async def init_db() -> None:
     settings.data_dir  # триггерит создание директории
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text(_META_SETUP))
+        # the old trigger fired on any UPDATE; recreate it with a column list
+        await conn.execute(text("DROP TRIGGER IF EXISTS messages_fts_au"))
         for stmt in _FTS_SETUP:
             await conn.execute(text(stmt))
+        await conn.run_sync(_add_missing_columns)
 
 
 @asynccontextmanager
