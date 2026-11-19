@@ -6,6 +6,7 @@ from src.core.auto_sync import auto_sync_loop
 from src.core.digest import digest_scheduler_loop
 from src.core.news import news_scheduler_loop
 from src.core.reminders import reminders_loop
+from src.core.vector_store import vector_store
 from src.db.session import init_db
 from src.userbot.manager import UserbotManager
 
@@ -21,6 +22,7 @@ async def main() -> None:
     logger.info("Starting TelegramAssistant")
 
     await init_db()
+    await vector_store.ensure_schema()
 
     userbot_manager = UserbotManager()
     await userbot_manager.restore_all()
