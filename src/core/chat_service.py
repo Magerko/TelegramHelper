@@ -24,7 +24,7 @@ from src.db.repo import (
     get_or_create_user,
     upsert_message,
 )
-from src.db.session import get_session
+from src.db.session import control_bot_id, get_session
 
 
 logger = logging.getLogger(__name__)
@@ -127,6 +127,8 @@ async def _process_one(
 ) -> None:
     kind = _classify(msg)
     peer_id = _peer_id_from_message(msg)
+    if peer_id == control_bot_id():
+        return
     sender_name = await _sender_label(msg)
     text = msg.text or msg.message or None
     transcript: str | None = None

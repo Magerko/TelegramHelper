@@ -10,7 +10,7 @@ from telethon.tl.custom import Message as TgMessage
 from telethon.tl.types import User as TgUser
 
 from src.db.repo import get_or_create_user, upsert_message, upsert_contact
-from src.db.session import get_session
+from src.db.session import control_bot_id, get_session
 
 
 logger = logging.getLogger(__name__)
@@ -64,6 +64,8 @@ def attach_mirror(client: TelegramClient, owner_telegram_id: int) -> None:
             peer_id = _peer_id_of(msg)
             if not peer_id:
                 return
+            if peer_id == control_bot_id():
+                return  # the owner types API keys and 2FA passwords into this chat
 
             kind = _classify(msg)
             text = msg.text or msg.message or None
