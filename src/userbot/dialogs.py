@@ -36,36 +36,39 @@ def _entity_display_name(entity: object) -> str:
 
 async def sync_dialogs(client: TelegramClient, owner: User, *, limit: int = 200) -> dict[str, int]:
     stats = {"users": 0, "bots": 0, "chats": 0, "channels": 0, "archived": 0}
-    async with get_session() as session:
-        # archived=True — это отдельная архивная папка, делаем два прохода
-        for archived_pass in (False, True):
-            async for dialog in client.iter_dialogs(limit=limit, archived=archived_pass):
-                entity = dialog.entity
-                kind = _entity_kind(entity)
-                is_bot = bool(getattr(entity, "bot", False)) if isinstance(entity, TgUser) else False
-                is_archived = bool(getattr(dialog, "archived", archived_pass))
-                await upsert_contact(
-                    session,
-                    owner,
-                    peer_id=entity.id,
-                    peer_kind=kind,
-                    is_bot=is_bot,
-                    is_archived=is_archived,
-                    display_name=_entity_display_name(entity),
-                    username=getattr(entity, "username", None),
-                    phone=getattr(entity, "phone", None),
-                )
-                if is_archived:
-                    stats["archived"] += 1
-                    continue
-                if kind == "user" and is_bot:
-                    stats["bots"] += 1
-                elif kind == "user":
-                    stats["users"] += 1
-                elif kind == "chat":
-                    stats["chats"] += 1
-                else:
-                    stats["channels"] += 1
+    # Paging through iter_dialogs takes network round trips and FloodWait sleeps. Nothing is written
+    # meanwhile: an open write transaction would block the mirror ("database is locked").
+    found: list[dict] = []
+    # archived=True — это отдельная архивная папка, делаем два прохода
+    for archived_pass in (False, True):
+        async for dialog in client.iter_dialogs(limit=limit, archived=archived_pass):
+            entity = dialog.entity
+            kind = _entity_kind(entity)
+            found.append({
+                "peer_id": entity.id,
+                "peer_kind": kind,
+                "is_bot": bool(getattr(entity, "bot", False)) if isinstance(entity, TgUser) else False,
+                "is_archived": bool(getattr(dialog, "archived", archived_pass)),
+                "display_name": _entity_display_name(entity),
+                "username": getattr(entity, "username", None),
+                "phone": getattr(entity, "phone", None),
+            })
+
+    async with get_session() as session:  # one short transaction
+        for item in found:
+            await upsert_contact(session, owner, **item)
+
+    for item in found:
+        if item["is_archived"]:
+            stats["archived"] += 1
+        elif item["peer_kind"] == "user" and item["is_bot"]:
+            stats["bots"] += 1
+        elif item["peer_kind"] == "user":
+            stats["users"] += 1
+        elif item["peer_kind"] == "chat":
+            stats["chats"] += 1
+        else:
+            stats["channels"] += 1
     return stats
 
 
