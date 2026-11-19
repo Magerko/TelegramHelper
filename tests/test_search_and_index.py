@@ -24,8 +24,8 @@ def test_rrf_rewards_agreement_between_lists():
 
 
 def test_fts_query_uses_stems_for_inflected_words():
-    assert _fts_query_for("мебелью") == "мебел*"
-    assert _fts_query_for("договорились про кухню") == "договорили* OR про* OR кухн*"
+    assert _fts_query_for("мебелью") == '"мебел"*'
+    assert _fts_query_for("договорились про кухню") == '"договорили"* OR "про"* OR "кухн"*'
     assert _fts_query_for("a") == ""
 
 

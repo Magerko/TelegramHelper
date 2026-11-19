@@ -6,6 +6,8 @@ import logging
 import re
 from dataclasses import dataclass
 
+from sqlalchemy.exc import OperationalError
+
 from src.core.llm_errors import report_llm_error
 from src.core.vector_store import vector_store
 from src.db.models import Message, User
@@ -57,7 +59,13 @@ async def hybrid_search(
     vec_text: dict[Key, tuple[str, str | None]] = {}
 
     async with get_session() as session:
-        fts_hits = await fts_search(session, owner.id, query, limit=pool)
+        try:
+            fts_hits = await fts_search(session, owner.id, query, limit=pool)
+        except OperationalError:
+            # a query FTS5 cannot parse must not take the whole search down; other sources still answer
+            logger.warning("FTS5 rejected the query, continuing without full-text results")
+            await session.rollback()
+            fts_hits = []
         rankings["fts"] = [(h.peer_id, h.message_id) for h in fts_hits]
         if _CJK.search(query):
             like_hits = await like_search(session, owner.id, query, limit=pool)

@@ -27,42 +27,57 @@ SessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSe
 
 
 # SQLite FTS5: virtual table + триггеры синхронизации с messages.
-# Хранит rowid = messages.id.
+# Хранит rowid = messages.id. Текст индексируется со свёрнутой «ё»: unicode61 не считает её буквой «е»,
+# а в запросе (repo._fts_query_for) сворачивается так же.
+_FTS_COLUMNS = ("text", "transcript", "extracted_text", "sender_name")
+
+
+def _fold(expr: str) -> str:
+    return f"replace(replace({expr}, 'ё', 'е'), 'Ё', 'Е')"
+
+
+def _cols(prefix: str) -> str:
+    return ", ".join(_fold(f"{prefix}.{c}") for c in _FTS_COLUMNS)
+
+
+_COLS = ", ".join(_FTS_COLUMNS)
+
+_FTS_TRIGGERS = ("messages_fts_ai", "messages_fts_ad", "messages_fts_au")
+
 _FTS_SETUP = [
-    """
+    f"""
     CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-        text,
-        transcript,
-        extracted_text,
-        sender_name,
+        {_COLS},
         content='messages',
         content_rowid='id',
         tokenize='unicode61 remove_diacritics 2'
     );
     """,
-    """
-    CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
-        INSERT INTO messages_fts(rowid, text, transcript, extracted_text, sender_name)
-        VALUES (new.id, new.text, new.transcript, new.extracted_text, new.sender_name);
+    f"""
+    CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts(rowid, {_COLS})
+        VALUES (new.id, {_cols("new")});
     END;
     """,
-    """
-    CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
-        INSERT INTO messages_fts(messages_fts, rowid, text, transcript, extracted_text, sender_name)
-        VALUES('delete', old.id, old.text, old.transcript, old.extracted_text, old.sender_name);
+    f"""
+    CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, {_COLS})
+        VALUES('delete', old.id, {_cols("old")});
     END;
     """,
     # Only content columns re-trigger FTS: flag updates (indexed_in_vector) must not rewrite the index.
-    """
-    CREATE TRIGGER IF NOT EXISTS messages_fts_au
-    AFTER UPDATE OF text, transcript, extracted_text, sender_name ON messages BEGIN
-        INSERT INTO messages_fts(messages_fts, rowid, text, transcript, extracted_text, sender_name)
-        VALUES('delete', old.id, old.text, old.transcript, old.extracted_text, old.sender_name);
-        INSERT INTO messages_fts(rowid, text, transcript, extracted_text, sender_name)
-        VALUES (new.id, new.text, new.transcript, new.extracted_text, new.sender_name);
+    f"""
+    CREATE TRIGGER messages_fts_au
+    AFTER UPDATE OF {_COLS} ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, {_COLS})
+        VALUES('delete', old.id, {_cols("old")});
+        INSERT INTO messages_fts(rowid, {_COLS})
+        VALUES (new.id, {_cols("new")});
     END;
     """,
 ]
+
+_FTS_FOLD_VERSION = "1"
 
 
 _META_SETUP = """
@@ -116,11 +131,46 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.execute(text(_META_SETUP))
-        # the old trigger fired on any UPDATE; recreate it with a column list
-        await conn.execute(text("DROP TRIGGER IF EXISTS messages_fts_au"))
+        # triggers are always recreated: older versions fired on any UPDATE and did not fold "ё"
+        for trigger in _FTS_TRIGGERS:
+            await conn.execute(text(f"DROP TRIGGER IF EXISTS {trigger}"))
         for stmt in _FTS_SETUP:
             await conn.execute(text(stmt))
         await conn.run_sync(_add_missing_columns)
+    await _rebuild_fts_if_needed()
+    await purge_bot_chat()
+
+
+async def _rebuild_fts_if_needed() -> None:
+    """Rows indexed before the fold was introduced still hold "ё"; reindex them once."""
+    if await get_meta("fts_fold") == _FTS_FOLD_VERSION:
+        return
+    async with engine.begin() as conn:
+        await conn.execute(text("INSERT INTO messages_fts(messages_fts) VALUES('delete-all')"))
+        await conn.execute(text(
+            f"INSERT INTO messages_fts(rowid, {_COLS}) SELECT id, {_cols('messages')} FROM messages"
+        ))
+    await set_meta("fts_fold", _FTS_FOLD_VERSION)
+
+
+async def purge_bot_chat() -> int:
+    """The chat with the control bot holds API keys and 2FA passwords typed by the owner in plain text.
+    The mirror no longer stores it; this removes what older versions saved (once)."""
+    if await get_meta("bot_chat_purged") == "1":
+        return 0
+    bot_id = control_bot_id()
+    removed = 0
+    if bot_id is not None:
+        async with engine.begin() as conn:
+            result = await conn.execute(text("DELETE FROM messages WHERE peer_id = :p"), {"p": bot_id})
+            removed = result.rowcount or 0
+    await set_meta("bot_chat_purged", "1")
+    return removed
+
+
+def control_bot_id() -> int | None:
+    head = settings.bot_token.split(":", 1)[0]
+    return int(head) if head.isdigit() else None
 
 
 @asynccontextmanager

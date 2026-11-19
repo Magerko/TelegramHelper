@@ -264,19 +264,22 @@ def _stem_prefix(word: str) -> str:
 
 
 def _fts_query_for(query: str) -> str:
-    # каждое слово → prefix-match, склейка через OR. Это толерантнее MATCH'а целой фразы.
-    parts = []
-    seen = set()
-    for raw in query.split():
-        clean = "".join(ch for ch in raw if ch.isalnum() or ch in "_-")
-        if len(clean) >= 2:
-            prefix = _stem_prefix(clean.lower())
-            if prefix not in seen:
-                seen.add(prefix)
-                parts.append(prefix + "*")
-    if not parts:
-        return ""
-    return " OR ".join(parts)
+    """Every word becomes a quoted prefix term, joined with OR (more forgiving than a whole-phrase match).
+    Quoting keeps FTS5 operators and punctuation in user text from being parsed as syntax; words with
+    hyphens or other punctuation ("wi-fi", "кто-то") become phrases of their parts; "ё" is folded to "е"
+    exactly like the index does."""
+    terms: list[str] = []
+    seen: set[str] = set()
+    for raw in query.replace("ё", "е").replace("Ё", "Е").split():
+        parts = ["".join(ch if ch.isalnum() else " " for ch in raw).lower()][0].split()
+        if not parts or sum(len(p) for p in parts) < 2:
+            continue
+        parts[-1] = _stem_prefix(parts[-1])
+        term = '"' + " ".join(parts) + '"*'
+        if term not in seen:
+            seen.add(term)
+            terms.append(term)
+    return " OR ".join(terms)
 
 
 async def fts_search(
