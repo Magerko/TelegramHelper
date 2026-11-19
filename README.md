@@ -146,6 +146,14 @@ If a provider rejects a model name (retired, renamed, not enabled for your key),
 
 ## Quick start (Docker)
 
+### 0. Get the code
+
+```bash
+git clone https://github.com/Magerko/TelegramHelper.git
+cd TelegramHelper
+cp .env.example .env        # Windows (cmd): copy .env.example .env
+```
+
 ### 1. Prepare
 
 | What | Where to get it |
@@ -157,6 +165,8 @@ If a provider rejects a model name (retired, renamed, not enabled for your key),
 There is **no need to generate an encryption key**: on first start the bot creates one and keeps it in `data/encryption.key`. Back that file up together with `data/app.db`: without it saved sessions and API keys cannot be read. If you already have `ENCRYPTION_KEY` in `.env`, it is used as before.
 
 ### 2. `.env`
+
+The file was created in step 0 from `.env.example`; open it and fill in the two required lines:
 
 ```env
 BOT_TOKEN=123456:AA...
@@ -224,6 +234,18 @@ Any setting can also be changed in conversation: "digest at 7 am", "turn the new
 
 - **Template mode (default).** The same text, written by you, is sent while you are offline. This is the safe choice.
 - **Smart mode.** An LLM writes a short reply in your style. It is sent **only** to your Telegram contacts (or only to people you allowed with `/smart_allow`, depending on the setting); everybody else gets the template. What the other person writes is passed to the model strictly as data between markers, and the reply is checked before sending: replies containing links, @mentions, card or account numbers, codes, or money requests are never sent as is; the template goes out instead.
+- **Limits and confirmations.** There is a cooldown per contact (1 minute to 7 days) and a daily cap, per contact and overall (defaults: 3 and 30; both in `/settings`). Smart replies must not promise, agree or confirm anything in your name; they may only say that you are not available now. A change of a sensitive setting (auto-reply on/off, mode, text, scope; LLM provider; transcription mode; archive) requested through the chat with the agent is applied only after you press a button, and a template containing a link or payment details asks for an extra confirmation.
+- A message **forwarded** to the bot is only retold, never executed as a command.
+
+---
+
+## Where your data goes
+
+- **Stays on your machine:** the SQLite database (all mirrored messages, contacts, commitments, settings), the vector store, downloaded media (voice files and documents are deleted right after recognition) and the encryption key. Secrets (Telethon session, `api_hash`, API keys) are encrypted in the database with Fernet; message texts are **not** encrypted, so protect the disk and the backups.
+- **Goes to the LLM provider you chose (OpenAI or Gemini)** whenever a feature needs the model: the text of the chats you analyse (`/chat`, `/catchup`, `/send` parsing, free-text commands), the **messages of other people** in them, the morning digest (waiting messages, commitments, auto-replies), news posts from your channels, the texts sent for embeddings when you run `/index` and for each `/search` query, and, in smart auto-reply mode, the incoming message and the last messages of that chat. With `api` or `hybrid` transcription the voice file goes to OpenAI.
+- **Auto-replies go out without your confirmation.** That is their purpose; only the sending of messages you request is confirmed by a button. Keep the mode on "template" if you do not want an LLM to write in your name.
+- Check how each provider uses API data before you rely on it: OpenAI: https://developers.openai.com/api/docs/guides/your-data; Gemini API: https://aistudio.google.com/docs/terms. These terms change; read the current versions.
+- Your contacts have not agreed to their messages being processed by a third party. Whether that is acceptable for your chats and in your country is your decision.
 
 ---
 
@@ -236,15 +258,47 @@ Any setting can also be changed in conversation: "digest at 7 am", "turn the new
 - The mirror writes messages to a **local database on your machine** and sends them nowhere (except to the LLM provider you choose, for the features you invoke).
 - Archived chats are excluded by default.
 - Every outgoing message goes through a two-step confirmation (`PendingAction`).
+- The mirror does not store your chat with the control bot (API keys and 2FA passwords typed there); older copies are removed from the database at the first start.
+- File names chosen by other people never become paths: media is saved as `<chat>_<message>.<whitelisted suffix>`, size and duration are limited, and the file is deleted after recognition.
+- LLM output shown to you is sanitized: links stay clickable only when they point to the posts that were passed to the model, others are printed as text with the real address.
+- The container runs as a non-root user.
 
 ---
 
 ## Updating from an older version
 
+**Before updating, copy the encryption key to a safe place that is NOT next to the database copy** (a password manager, for example): the `ENCRYPTION_KEY` line of `.env` or the file `data/encryption.key`. Without that key a restored `app.db` cannot be read: the Telegram session and API keys in it are lost. The bot refuses to start if the database holds secrets and the key is missing, and it never invents a new key in that case.
+
+```bash
+docker compose down                 # stop the bot first so the files are consistent
+cp -a data data-backup              # the whole folder: app.db AND app.db-wal / app.db-shm, qdrant/, encryption.key
+git pull
+docker compose up -d --build
+```
+
+Copy `app.db` together with its `app.db-wal` and `app.db-shm` files (SQLite runs in WAL mode; a copy of `app.db` alone can miss the latest messages). `cp -a data data-backup` does that, and so does stopping the bot first.
+
+**One-time step for the non-root container.** The container no longer runs as root (uid 10001). An existing `./data` folder created by the old root container must become writable for that user:
+
+```bash
+docker compose run --rm --user root --entrypoint chown assistant -R 10001:10001 /app/data
+# or, on the host: sudo chown -R 10001:10001 data
+```
+
+If you would rather run as your own user, put `APP_UID=<your uid>` and `APP_GID=<your gid>` (`id -u`, `id -g`) into `.env` and `chown` the folder to them instead.
+
+What changes for you:
+
+
 - The database is upgraded automatically at start-up (new columns are added, your data stays). Existing users keep Russian as the interface language until they change it in `/settings`.
 - The vector index layout changed (point ids are now UUIDs derived from the user, chat and message). On the first start the old Qdrant collection is dropped and the "indexed" flags are reset; run `/index <name>` again for the chats you want in semantic search. Full-text search is not affected.
 - Auto-reply stays in the mode you had, but *smart* replies now go only to your Telegram contacts or to people from `/smart_allow`; for others the template is sent.
 - The auto-reply cooldown from `/settings` is now actually used (it used to be fixed at 30 minutes).
+- Auto-replies are now also capped per day (3 per contact, 30 overall by default), and the default template follows the interface language.
+- Changes to sensitive settings that come from the chat with the agent now need a button press; forwarded messages are only retold.
+- Search now treats "е" and "ё" alike and no longer fails on hyphens; the full-text index is rebuilt once at the first start (it can take a moment on a large database).
+- Messages of your chat with the control bot, saved by older versions, are deleted from the database at the first start.
+- If the database holds secrets and no encryption key can be found, the bot stops with an explanation instead of creating a new key.
 
 ---
 
