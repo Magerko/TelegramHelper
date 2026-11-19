@@ -19,6 +19,7 @@ from src.bot.handlers import (
     search,
     send,
     settings as settings_handlers,
+    smart_reply,
     start,
     style_cmd,
     todos,
@@ -51,6 +52,7 @@ async def run_bot(userbot_manager: UserbotManager) -> None:
     dp.include_router(chat_cmd.router)
     dp.include_router(catchup_cmd.router)
     dp.include_router(send.router)
+    dp.include_router(smart_reply.router)
     dp.include_router(search.router)
     dp.include_router(todos.router)
     dp.include_router(digest_cmd.router)

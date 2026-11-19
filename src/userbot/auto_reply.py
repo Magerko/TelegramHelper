@@ -1,8 +1,13 @@
 """Авто-ответ оффлайн. Жёсткие правила: только входящие в ЛС от людей (не боты),
 только если включено и владелец действительно оффлайн (или статус скрыт),
-один ответ на контакт раз в auto_reply_cooldown_min минут (настройка владельца)."""
+один ответ на контакт раз в auto_reply_cooldown_min минут (настройка владельца).
+
+Режим "smart" (LLM) отправляется только контактам Telegram или людям из явного списка;
+остальные получают заготовленный текст. Ответ LLM проходит фильтр (reply_guard)."""
 from __future__ import annotations
 
+import asyncio
+import html
 import logging
 from datetime import datetime, timedelta
 
@@ -15,9 +20,15 @@ from telethon.tl.types import (
     UserStatusOnline,
 )
 
-from src.config import settings as app_settings
 from src.core.chat_service import load_chat, message_to_text
+from src.core.llm_errors import report_llm_error
 from src.core.notifier import notifier
+from src.core.reply_guard import (
+    is_reply_safe,
+    new_boundary,
+    untrusted_data_rule,
+    wrap_untrusted,
+)
 from src.core.style_profile import style_profile_as_prompt_hint
 from src.db.models import AutoReplyLog, User
 from src.db.repo import (
@@ -27,6 +38,7 @@ from src.db.repo import (
     upsert_contact,
 )
 from src.db.session import get_session
+from src.i18n import get_lang, t
 from src.llm.base import ChatMessage
 from src.llm.router import build_provider
 
@@ -36,6 +48,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_COOLDOWN_MINUTES = 30
 CONTEXT_LIMIT = 20
+MAX_INCOMING_CHARS = 1500
+MAX_HISTORY_LINE_CHARS = 500
+SMART_TIMEOUT_SECONDS = 45
 
 
 AUTO_REPLY_SYSTEM_BASE = (
@@ -45,6 +60,49 @@ AUTO_REPLY_SYSTEM_BASE = (
     "Никогда не выдавай, что ты ИИ. Не упоминай ассистента.\n"
     "Не пиши длиннее 1–3 коротких предложений."
 )
+
+
+def effective_cooldown(minutes: int | None) -> int:
+    # 0 would mean "answer every message", which looks like spam from a personal account
+    if minutes is None:
+        return DEFAULT_COOLDOWN_MINUTES
+    return max(1, int(minutes))
+
+
+def choose_mode(mode: str, scope: str, *, is_contact: bool, allowlisted: bool) -> str:
+    """Returns "smart" only when the owner asked for it and this sender is allowed to get it."""
+    if mode != "smart":
+        return "static"
+    if allowlisted:
+        return "smart"
+    if scope == "contacts" and is_contact:
+        return "smart"
+    return "static"
+
+
+def build_smart_messages(
+    *,
+    sender_name: str,
+    history_text: str,
+    incoming_text: str,
+    style_hint: str,
+    boundary: str | None = None,
+) -> list[ChatMessage]:
+    b = boundary or new_boundary()
+    history = "\n".join(
+        line[:MAX_HISTORY_LINE_CHARS] for line in history_text.splitlines()
+    )
+    system = AUTO_REPLY_SYSTEM_BASE + ("\n" + style_hint if style_hint else "") + "\n\n" + untrusted_data_rule(b)
+    user_prompt = (
+        wrap_untrusted(f"Собеседник: {sender_name}", b, label="SENDER") + "\n\n"
+        + wrap_untrusted(history, b, label="HISTORY") + "\n\n"
+        + wrap_untrusted(incoming_text[:MAX_INCOMING_CHARS], b, label="LAST_MESSAGE") + "\n\n"
+        "Сформируй ответ от моего имени на последнее сообщение."
+    )
+    return [
+        ChatMessage(role="system", content=system),
+        ChatMessage(role="user", content=user_prompt),
+    ]
 
 
 async def _is_offline(client: TelegramClient) -> bool:
@@ -60,13 +118,6 @@ async def _is_offline(client: TelegramClient) -> bool:
     except Exception:
         logger.exception("get_me failed in _is_offline")
         return False
-
-
-def effective_cooldown(minutes: int | None) -> int:
-    # 0 would mean "answer every message", which looks like spam from a personal account
-    if minutes is None:
-        return DEFAULT_COOLDOWN_MINUTES
-    return max(1, int(minutes))
 
 
 async def _recently_replied(owner_id: int, peer_id: int, cooldown_min: int) -> bool:
@@ -107,30 +158,26 @@ async def _build_reply_text(
     history_text = ""
     if client is not None:
         try:
-            messages = await load_chat(client, owner_telegram_id, peer_id, limit=CONTEXT_LIMIT)
+            # no transcription here: downloading and recognising voice notes would delay the reply
+            messages = await load_chat(
+                client, owner_telegram_id, peer_id, limit=CONTEXT_LIMIT, transcribe=False,
+            )
             history_text = "\n".join(message_to_text(m) for m in messages[-CONTEXT_LIMIT:])
         except Exception:
             logger.exception("auto-reply: load_chat failed")
 
     style_hint = style_profile_as_prompt_hint(contact.style_profile if contact else None)
-    system = AUTO_REPLY_SYSTEM_BASE + ("\n" + style_hint if style_hint else "")
-
-    user_prompt = (
-        f"Собеседник: {sender_name}.\n"
-        f"Контекст последних сообщений:\n{history_text}\n\n"
-        f"Последнее входящее: {incoming_text}\n\n"
-        "Сформируй ответ от моего имени."
+    messages_for_llm = build_smart_messages(
+        sender_name=sender_name,
+        history_text=history_text,
+        incoming_text=incoming_text,
+        style_hint=style_hint,
     )
     try:
-        return await provider.chat(
-            [
-                ChatMessage(role="system", content=system),
-                ChatMessage(role="user", content=user_prompt),
-            ],
-            heavy=heavy,
-        )
-    except Exception:
+        return await provider.chat(messages_for_llm, heavy=heavy)
+    except Exception as exc:
         logger.exception("auto-reply: LLM call failed")
+        await report_llm_error(exc)
         return None
 
 
@@ -185,19 +232,38 @@ async def _make_handler(client: TelegramClient, owner_telegram_id: int):
             # перечитаем настройки для режима/текста
             async with get_session() as session:
                 owner = await get_or_create_user(session, owner_telegram_id)
-                mode = owner.settings.auto_reply_mode
-                static_text = owner.settings.auto_reply_text or ""
-
-            if mode == "smart":
-                reply = await _build_reply_text(
-                    owner_telegram_id, sender.id, display, incoming_text
+                contact = await get_contact(session, owner, sender.id)
+                mode = choose_mode(
+                    owner.settings.auto_reply_mode,
+                    owner.settings.auto_reply_smart_scope,
+                    is_contact=bool(getattr(sender, "contact", False)),
+                    allowlisted=bool(contact and contact.smart_reply_allowed),
                 )
-                if not reply:
-                    return
+                static_text = (owner.settings.auto_reply_text or "").strip()
+
+            reply = ""
+            filtered = False
+            if mode == "smart":
+                try:
+                    candidate = await asyncio.wait_for(
+                        _build_reply_text(owner_telegram_id, sender.id, display, incoming_text),
+                        timeout=SMART_TIMEOUT_SECONDS,
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning("auto-reply: smart reply timed out")
+                    candidate = None
+                candidate = (candidate or "").strip()
+                if candidate and is_reply_safe(candidate):
+                    reply = candidate
+                else:
+                    filtered = bool(candidate)
+                    if filtered:
+                        logger.warning("auto-reply: LLM reply rejected by the output filter")
+                    reply = static_text
             else:  # static (default)
-                reply = static_text.strip()
-                if not reply:
-                    return
+                reply = static_text
+            if not reply:
+                return
 
             await event.respond(reply)
 
@@ -212,10 +278,16 @@ async def _make_handler(client: TelegramClient, owner_telegram_id: int):
                     reply_text=reply,
                 )
 
+            lang = await get_lang(owner_telegram_id)
+            note = t("auto_reply.filtered_note", lang) if filtered else ""
             await notifier.notify(
-                f"🤖 <b>Авто-ответ</b> для <b>{display}</b>\n\n"
-                f"<i>Им:</i> {incoming_text[:200]}\n"
-                f"<i>Я:</i> {reply}"
+                t(
+                    "auto_reply.notify", lang,
+                    name=html.escape(display),
+                    incoming=html.escape(incoming_text[:200]),
+                    reply=html.escape(reply),
+                    note=note,
+                )
             )
         except Exception:
             logger.exception("auto-reply handler failed")
