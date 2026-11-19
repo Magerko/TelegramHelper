@@ -1,6 +1,7 @@
 """Промпты для саммари, черновика ответа и «где мы остановились»."""
 
 from src.core.chat_service import message_to_text
+from src.i18n import lang_instruction
 from src.core.style_profile import style_profile_as_prompt_hint
 from src.core.text_sanitizer import sanitize_html
 from src.db.models import Contact, Message
@@ -39,6 +40,7 @@ async def summarize_chat(
     messages: list[Message],
     *,
     heavy: bool = False,
+    lang: str | None = None,
 ) -> str:
     transcript = "\n".join(message_to_text(m) for m in messages)
     user_prompt = (
@@ -47,7 +49,7 @@ async def summarize_chat(
     )
     raw = await provider.chat(
         [
-            ChatMessage(role="system", content=SUMMARY_SYSTEM),
+            ChatMessage(role="system", content=SUMMARY_SYSTEM + lang_instruction(lang)),
             ChatMessage(role="user", content=user_prompt),
         ],
         heavy=heavy,
@@ -89,10 +91,14 @@ async def catchup(
     messages: list[Message],
     *,
     heavy: bool = False,
+    lang: str | None = None,
 ) -> str:
     transcript = "\n".join(message_to_text(m) for m in messages)
     style_hint = style_profile_as_prompt_hint(contact.style_profile)
-    system = CATCHUP_SYSTEM
+    # headings and explanations follow the interface language; the draft stays in the chat's own language
+    system = CATCHUP_SYSTEM + lang_instruction(lang).replace(
+        "everything intended for the owner", "the headings and explanations (not the reply draft itself)"
+    )
     if style_hint:
         system = system + "\n" + style_hint
     user_prompt = (
