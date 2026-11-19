@@ -77,3 +77,10 @@ def test_smart_prompt_keeps_base_prompt_and_puts_foreign_text_in_data_blocks():
 ])
 def test_smart_mode_only_for_allowed_senders(mode, scope, is_contact, allowlisted, expected):
     assert choose_mode(mode, scope, is_contact=is_contact, allowlisted=allowlisted) == expected
+
+
+def test_smart_prompt_forbids_promises_and_keeps_the_owners_ai_phrase():
+    msgs = build_smart_messages(sender_name="x", history_text="", incoming_text="hi", style_hint="", boundary="b")
+    system = msgs[0].content
+    assert "не можешь ничего обещать" in system and "отвечу позже" in system
+    assert "Никогда не выдавай, что ты ИИ" in system  # the owner's decision, left as it was
