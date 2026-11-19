@@ -1,0 +1,31 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: Output of `docker compose logs assistant` around the problem. Remove tokens, keys and personal data.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+  - type: dropdown
+    id: run
+    attributes:
+      label: How do you run it
+      options: [Docker, Python directly, Other]
+  - type: dropdown
+    id: llm
+    attributes:
+      label: LLM provider
+      options: [OpenAI, Gemini, Not used]
