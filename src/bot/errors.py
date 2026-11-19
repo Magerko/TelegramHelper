@@ -5,6 +5,7 @@ from aiogram.types import ErrorEvent
 
 from src.config import settings
 from src.i18n import get_lang, t
+from src.crypto import DecryptionError
 from src.llm.errors import ModelUnavailableError
 
 
@@ -36,7 +37,12 @@ async def on_error(event: ErrorEvent) -> bool:
     if target is not None:
         try:
             lang = await get_lang(settings.owner_telegram_id)
-            text = model_error_text(exc, lang) if isinstance(exc, ModelUnavailableError) else t("error.generic", lang)
+            if isinstance(exc, ModelUnavailableError):
+                text = model_error_text(exc, lang)
+            elif isinstance(exc, DecryptionError):
+                text = t("key.cannot_decrypt", lang)
+            else:
+                text = t("error.generic", lang)
             await target.answer(text)
         except Exception:
             logger.exception("could not deliver the error message")

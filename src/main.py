@@ -8,6 +8,7 @@ from src.core.news import news_scheduler_loop
 from src.core.reminders import reminders_loop
 from src.core.supervisor import supervise
 from src.core.vector_store import vector_store
+from src.crypto import EncryptionKeyError, ensure_key
 from src.db.session import init_db
 from src.userbot.manager import UserbotManager
 
@@ -21,6 +22,12 @@ async def main() -> None:
         format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
     )
     logger.info("Starting TelegramAssistant")
+
+    try:
+        ensure_key()
+    except EncryptionKeyError as exc:
+        logger.error("%s", exc)
+        raise SystemExit(1) from None
 
     await init_db()
     await vector_store.ensure_schema()

@@ -1,7 +1,7 @@
 import pytest
 from cryptography.fernet import Fernet
 
-from src.crypto import KEY_FILE_NAME, load_or_create_key
+from src.crypto import KEY_FILE_NAME, EncryptionKeyError, load_or_create_key
 
 
 def test_configured_key_wins_and_no_file_is_written(tmp_path):
@@ -31,5 +31,5 @@ def test_data_encrypted_with_generated_key_survives_a_restart(tmp_path):
 
 
 def test_garbage_key_is_reported_clearly(tmp_path):
-    with pytest.raises(ValueError, match="ENCRYPTION_KEY"):
+    with pytest.raises(EncryptionKeyError, match="ENCRYPTION_KEY"):
         load_or_create_key("not-a-key", tmp_path)

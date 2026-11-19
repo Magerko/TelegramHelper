@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from telethon import TelegramClient
 from telethon.sessions import StringSession
 
+from src.crypto import DecryptionError
 from src.db.repo import load_telegram_session
 from src.db.session import get_session
 
@@ -42,7 +43,16 @@ class UserbotManager:
 
             users = (await session.execute(select(User))).scalars().all()
             for user in users:
-                creds = await load_telegram_session(session, user)
+                try:
+                    creds = await load_telegram_session(session, user)
+                except DecryptionError:
+                    # one clear message instead of a crash and a restart loop
+                    logger.error("Saved Telegram session of user %s cannot be decrypted: wrong or replaced "
+                                 "encryption key. Restore the original key and restart.", user.telegram_id)
+                    from src.core.notifier import notifier
+                    from src.i18n import get_lang, t
+                    await notifier.notify(t("key.cannot_decrypt", await get_lang(user.telegram_id)))
+                    continue
                 if creds is None:
                     continue
                 api_id, api_hash, session_string = creds
