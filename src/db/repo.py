@@ -253,13 +253,26 @@ class FtsHit:
     rank: float
 
 
+def _stem_prefix(word: str) -> str:
+    # unicode61 does no stemming, so "мебелью" would never match "мебель". Cutting the last two
+    # letters of longer words and searching by prefix is a crude but cheap fix for Russian,
+    # Ukrainian and English inflections.
+    if len(word) >= 5:
+        return word[: max(4, len(word) - 2)]
+    return word
+
+
 def _fts_query_for(query: str) -> str:
     # каждое слово → prefix-match, склейка через OR. Это толерантнее MATCH'а целой фразы.
     parts = []
+    seen = set()
     for raw in query.split():
         clean = "".join(ch for ch in raw if ch.isalnum() or ch in "_-")
         if len(clean) >= 2:
-            parts.append(clean.lower() + "*")
+            prefix = _stem_prefix(clean.lower())
+            if prefix not in seen:
+                seen.add(prefix)
+                parts.append(prefix + "*")
     if not parts:
         return ""
     return " OR ".join(parts)
@@ -487,3 +500,40 @@ async def toggle_news_topic(session: AsyncSession, user: User, topic_id: int) ->
         return None
     nt.enabled = not nt.enabled
     return nt.enabled
+
+
+async def fetch_messages_by_keys(
+    session: AsyncSession,
+    user_id: int,
+    keys: list[tuple[int, int]],
+) -> dict[tuple[int, int], Message]:
+    """(peer_id, message_id) -> Message for the given pairs."""
+    if not keys:
+        return {}
+    from sqlalchemy import and_, or_
+
+    cond = or_(*[and_(Message.peer_id == p, Message.message_id == m) for p, m in keys])
+    result = await session.execute(select(Message).where(Message.user_id == user_id, cond))
+    return {(m.peer_id, m.message_id): m for m in result.scalars().all()}
+
+
+async def like_search(
+    session: AsyncSession,
+    user_id: int,
+    query: str,
+    *,
+    limit: int = 30,
+) -> list[Message]:
+    """Substring search for text the FTS tokenizer cannot split (Chinese has no spaces)."""
+    result = await session.execute(
+        select(Message)
+        .where(
+            Message.user_id == user_id,
+            Message.text.icontains(query, autoescape=True)
+            | Message.transcript.icontains(query, autoescape=True)
+            | Message.extracted_text.icontains(query, autoescape=True),
+        )
+        .order_by(Message.date.desc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())

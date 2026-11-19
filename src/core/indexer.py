@@ -1,13 +1,13 @@
 """Индексация сообщений в Qdrant — запускается командой /index."""
 import logging
-from datetime import datetime
 
 from sqlalchemy import select, update
 
-from src.core.vector_store import vector_store
+from src.core.vector_store import VectorPoint, vector_store
 from src.db.models import Contact, Message, User
 from src.db.session import get_session
 from src.llm.base import LLMProvider
+from src.llm.errors import ModelUnavailableError
 
 
 logger = logging.getLogger(__name__)
@@ -43,29 +43,36 @@ async def index_chat(
         if not batch:
             break
 
-        ids_done: list[int] = []
-        for m in batch:
-            text = _msg_text_for_embed(m)
-            if not text:
-                ids_done.append(m.id)
-                continue
-            try:
-                vec = await provider.embed(text)
-            except Exception:
-                logger.exception("embed failed for message %s", m.id)
-                continue
+        # empty messages need no vector but must still be marked, or they come back every run
+        ids_done = [m.id for m in batch if not _msg_text_for_embed(m)]
+        todo = [(m, _msg_text_for_embed(m)) for m in batch if _msg_text_for_embed(m)]
 
-            await vector_store.upsert(
-                user_id=user.id,
-                peer_id=contact.peer_id,
-                peer_name=contact.display_name,
-                message_id=m.message_id,
-                text=text[:2000],
-                date_iso=m.date.isoformat() if m.date else None,
-                embedding=vec,
-            )
-            ids_done.append(m.id)
-            indexed += 1
+        if todo:
+            try:
+                vectors = await provider.embed_many([text for _, text in todo])
+            except ModelUnavailableError:
+                raise
+            except Exception:
+                # leave the flags alone: the next /index retries these messages
+                logger.exception("embedding batch failed for peer %s", contact.peer_id)
+                break
+            if len(vectors) != len(todo):
+                logger.error("provider returned %d vectors for %d texts", len(vectors), len(todo))
+                break
+            await vector_store.upsert_many([
+                VectorPoint(
+                    user_id=user.id,
+                    peer_id=contact.peer_id,
+                    peer_name=contact.display_name,
+                    message_id=m.message_id,
+                    text=text[:2000],
+                    date_iso=m.date.isoformat() if m.date else None,
+                    embedding=vec,
+                )
+                for (m, text), vec in zip(todo, vectors)
+            ])
+            ids_done.extend(m.id for m, _ in todo)
+            indexed += len(todo)
 
         if ids_done:
             async with get_session() as session:

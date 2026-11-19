@@ -1,0 +1,47 @@
+MESSAGES = {
+    "search.usage": {
+        "en": "Usage: <code>/search query text</code>",
+        "ru": "Использование: <code>/search текст запроса</code>",
+        "uk": "Використання: <code>/search текст запиту</code>",
+        "zh": "用法：<code>/search 查询文本</code>",
+    },
+    "search.usage_index": {
+        "en": "Usage: <code>/index contact name</code>",
+        "ru": "Использование: <code>/index имя контакта</code>",
+        "uk": "Використання: <code>/index ім'я контакту</code>",
+        "zh": "用法：<code>/index 联系人名称</code>",
+    },
+    "search.not_found_contact": {
+        "en": "Contact not found. Try /sync.",
+        "ru": "Не нашёл контакт. Попробуй /sync.",
+        "uk": "Не знайшов контакт. Спробуй /sync.",
+        "zh": "未找到联系人。请先试试 /sync。",
+    },
+    "search.pick_to_index": {"en": "Whom do we index?", "ru": "Кого индексируем?", "uk": "Кого індексуємо?", "zh": "为谁建立索引？"},
+    "search.btn.cancel": {"en": "❌ Cancel", "ru": "❌ Отмена", "uk": "❌ Скасувати", "zh": "❌ 取消"},
+    "search.btn.forward": {"en": "➡ Forward to me", "ru": "➡ Переслать мне", "uk": "➡ Переслати мені", "zh": "➡ 转发给我"},
+    "search.indexing": {"en": "⏳ Indexing...", "ru": "⏳ Индексирую...", "uk": "⏳ Індексую...", "zh": "⏳ 正在建立索引..."},
+    "search.no_userbot": {"en": "No active userbot. Use /login.", "ru": "Нет активного userbot. /login.", "uk": "Немає активного userbot. /login.", "zh": "没有可用的 userbot。请用 /login。"},
+    "search.no_contact_or_key": {
+        "en": "Contact or LLM key not found.",
+        "ru": "Контакт или LLM-ключ не найдены.",
+        "uk": "Контакт або LLM-ключ не знайдено.",
+        "zh": "未找到联系人或 LLM 密钥。",
+    },
+    "search.indexed": {
+        "en": "✅ Indexed <b>{n}</b> messages in the chat with {name}.",
+        "ru": "✅ Проиндексировано <b>{n}</b> сообщений в чате с {name}.",
+        "uk": "✅ Проіндексовано <b>{n}</b> повідомлень у чаті з {name}.",
+        "zh": "✅ 已为与 {name} 的聊天索引 <b>{n}</b> 条消息。",
+    },
+    "search.cancelled": {"en": "Cancelled.", "ru": "Отменено.", "uk": "Скасовано.", "zh": "已取消。"},
+    "search.nothing": {
+        "en": "Nothing found. Search by words works right away; for search by meaning add an LLM key in /settings and run /index &lt;contact&gt;.",
+        "ru": "Ничего не нашлось. Поиск по словам работает сразу; для поиска по смыслу добавь LLM-ключ в /settings и запусти /index &lt;контакт&gt;.",
+        "uk": "Нічого не знайдено. Пошук за словами працює одразу; для пошуку за змістом додай LLM-ключ у /settings і запусти /index &lt;контакт&gt;.",
+        "zh": "没有找到结果。按词搜索立即可用；若要按语义搜索，请在 /settings 中添加 LLM 密钥并运行 /index &lt;联系人&gt;。",
+    },
+    "search.forward_no_userbot": {"en": "No userbot, use /login", "ru": "Нет userbot, /login", "uk": "Немає userbot, /login", "zh": "没有 userbot，请用 /login"},
+    "search.forward_failed": {"en": "Could not forward", "ru": "Не удалось переслать", "uk": "Не вдалося переслати", "zh": "转发失败"},
+    "search.forwarded": {"en": "Forwarded to Saved Messages", "ru": "Переслано в Saved Messages", "uk": "Переслано в Saved Messages", "zh": "已转发到“收藏夹”"},
+}
