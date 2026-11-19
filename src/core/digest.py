@@ -11,6 +11,7 @@ from src.core.timeutil import fmt_local, now_in_tz
 from src.db.models import AutoReplyLog, Commitment, Message, User
 from src.db.repo import get_or_create_user, list_open_commitments
 from src.db.session import get_session
+from src.i18n import get_lang, lang_instruction, t
 from src.llm.base import ChatMessage
 from src.llm.router import build_provider
 
@@ -128,17 +129,18 @@ async def build_digest(owner_telegram_id: int) -> str:
         heavy = owner.settings.use_heavy_model
         tz_name = owner.settings.timezone
 
+    lang = await get_lang(owner_telegram_id)
     if provider is None:
-        return "Не задан LLM-ключ — не могу собрать дайджест. Открой /settings."
+        return t("digest.no_key", lang)
 
     payload = await _gather_payload(owner)
     raw_text = _payload_to_text(payload, tz_name)
     if raw_text == "Активности не было.":
-        return "☀ Доброе утро! За ночь — тишина."
+        return t("digest.quiet", lang)
 
     response = await provider.chat(
         [
-            ChatMessage(role="system", content=DIGEST_SYSTEM),
+            ChatMessage(role="system", content=DIGEST_SYSTEM + lang_instruction(lang)),
             ChatMessage(role="user", content=raw_text),
         ],
         heavy=heavy,

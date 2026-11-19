@@ -1,3 +1,4 @@
+import html
 import json
 import logging
 
@@ -18,6 +19,7 @@ from src.db.repo import (
     get_pending_action,
 )
 from src.db.session import get_session
+from src.i18n import t
 from src.llm.base import ChatMessage
 from src.llm.router import build_provider
 from src.userbot.manager import UserbotManager
@@ -55,17 +57,17 @@ def _parse_json(text: str) -> dict:
         return {}
 
 
-def _confirm_keyboard(action_id: int):
+def _confirm_keyboard(action_id: int, lang: str):
     kb = InlineKeyboardBuilder()
     kb.row(
-        InlineKeyboardButton(text="✅ Отправить", callback_data=f"send:confirm:{action_id}"),
-        InlineKeyboardButton(text="✏ Изменить", callback_data=f"send:edit:{action_id}"),
+        InlineKeyboardButton(text=t("send.btn.send", lang), callback_data=f"send:confirm:{action_id}"),
+        InlineKeyboardButton(text=t("send.btn.edit", lang), callback_data=f"send:edit:{action_id}"),
     )
-    kb.row(InlineKeyboardButton(text="❌ Отмена", callback_data=f"send:cancel:{action_id}"))
+    kb.row(InlineKeyboardButton(text=t("send.btn.cancel", lang), callback_data=f"send:cancel:{action_id}"))
     return kb.as_markup()
 
 
-def _candidates_keyboard(candidates: list[ContactCandidate], message_text: str):
+def _candidates_keyboard(candidates: list[ContactCandidate], message_text: str, lang: str):
     """Кнопки выбора получателя для send. callback_data: send:pick:<peer_id>:<action_id>
     Action создаётся уже после выбора, поэтому здесь храним сообщение в коротком кэше через FSM-data."""
     kb = InlineKeyboardBuilder()
@@ -74,7 +76,7 @@ def _candidates_keyboard(candidates: list[ContactCandidate], message_text: str):
             text=f"{c.label()} · {c.score}",
             callback_data=f"send:pick:{c.peer_id}",
         ))
-    kb.row(InlineKeyboardButton(text="❌ Отмена", callback_data="send:cancel:0"))
+    kb.row(InlineKeyboardButton(text=t("send.btn.cancel", lang), callback_data="send:cancel:0"))
     return kb.as_markup()
 
 
@@ -84,17 +86,15 @@ async def cmd_send(
     command: CommandObject,
     state: FSMContext,
     userbot_manager: UserbotManager,
+    lang: str,
 ) -> None:
     client = userbot_manager.get_client(message.from_user.id)
     if client is None:
-        await message.answer("Сначала /login.")
+        await message.answer(t("common.need_login", lang))
         return
     raw = (command.args or "").strip()
     if not raw:
-        await message.answer(
-            "Использование: <code>/send скажи Оле, что созвон в 8</code>\n"
-            "Или: <code>/send @username | текст сообщения</code>"
-        )
+        await message.answer(t("send.usage", lang))
         return
 
     recipient_query: str | None = None
@@ -110,7 +110,7 @@ async def cmd_send(
             owner = await get_or_create_user(session, message.from_user.id)
             provider = await build_provider(session, owner)
         if provider is None:
-            await message.answer("Нужен LLM-ключ для NL-парсинга. Добавь в /settings или используй формат «получатель | текст».")
+            await message.answer(t("send.need_key", lang))
             return
         parsed_raw = await provider.chat(
             [
@@ -124,28 +124,26 @@ async def cmd_send(
         text = parsed.get("message") or text
 
     if not recipient_query or not text:
-        await message.answer(
-            "Не удалось разобрать запрос. Попробуй формат: <code>/send Оля | текст</code>."
-        )
+        await message.answer(t("send.parse_failed", lang))
         return
 
     async with get_session() as session:
         owner = await get_or_create_user(session, message.from_user.id)
     candidates = await resolve(client, owner, recipient_query)
     if not candidates:
-        await message.answer(f"Не нашёл контакт «{recipient_query}». Запусти /sync и попробуй снова.")
+        await message.answer(t("send.not_found", lang, query=html.escape(recipient_query)))
         return
 
     if len(candidates) == 1 or candidates[0].score >= 90:
         await _create_and_confirm(message, owner_telegram_id=message.from_user.id,
                                   peer_id=candidates[0].peer_id, text=text,
-                                  label=candidates[0].label())
+                                  label=candidates[0].label(), lang=lang)
         return
 
     await state.set_data({"send_text": text})
     await message.answer(
-        f"Кому именно отправить «<i>{text[:80]}</i>»?",
-        reply_markup=_candidates_keyboard(candidates, text),
+        t("send.which", lang, text=html.escape(text[:80])),
+        reply_markup=_candidates_keyboard(candidates, text, lang),
     )
 
 
@@ -156,6 +154,7 @@ async def _create_and_confirm(
     peer_id: int,
     text: str,
     label: str,
+    lang: str,
 ) -> None:
     payload = json.dumps({"peer_id": peer_id, "text": text}, ensure_ascii=False)
     async with get_session() as session:
@@ -163,20 +162,18 @@ async def _create_and_confirm(
         action = await create_pending_action(session, user_id=owner.id, kind="send_message", payload=payload)
 
     await message.answer(
-        f"🤔 <b>Готов отправить</b>\n\n"
-        f"→ <b>Кому:</b> {label}\n"
-        f"→ <b>Текст:</b>\n{text}",
-        reply_markup=_confirm_keyboard(action.id),
+        t("send.ready", lang, label=html.escape(label), text=html.escape(text)),
+        reply_markup=_confirm_keyboard(action.id, lang),
     )
 
 
 @router.callback_query(F.data.startswith("send:pick:"))
-async def cb_pick(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_pick(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
     peer_id = int(callback.data.split(":")[2])
     data = await state.get_data()
     text = data.get("send_text")
     if not text:
-        await callback.answer("Сессия потеряна, попробуй /send заново", show_alert=True)
+        await callback.answer(t("send.session_lost_alert", lang), show_alert=True)
         return
     async with get_session() as session:
         owner = await get_or_create_user(session, callback.from_user.id)
@@ -191,16 +188,14 @@ async def cb_pick(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     if callback.message:
         await callback.message.edit_text(
-            f"🤔 <b>Готов отправить</b>\n\n"
-            f"→ <b>Кому:</b> {label}\n"
-            f"→ <b>Текст:</b>\n{text}",
-            reply_markup=_confirm_keyboard(action.id),
+            t("send.ready", lang, label=html.escape(label), text=html.escape(text)),
+            reply_markup=_confirm_keyboard(action.id, lang),
         )
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("send:cancel:"))
-async def cb_cancel(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_cancel(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
     parts = callback.data.split(":")
     action_id = int(parts[2]) if len(parts) > 2 else 0
     if action_id:
@@ -208,24 +203,24 @@ async def cb_cancel(callback: CallbackQuery, state: FSMContext) -> None:
             await delete_pending_action(session, action_id)
     await state.clear()
     if callback.message:
-        await callback.message.edit_text("❌ Отправка отменена.")
+        await callback.message.edit_text(t("send.cancelled", lang))
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("send:edit:"))
-async def cb_edit(callback: CallbackQuery, state: FSMContext) -> None:
+async def cb_edit(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
     action_id = int(callback.data.split(":")[2])
     await state.set_state(SendStates.waiting_edit)
     await state.set_data({"action_id": action_id})
-    await callback.message.answer("Введи новый текст сообщения. /cancel — отмена.")
+    await callback.message.answer(t("send.ask_edit", lang))
     await callback.answer()
 
 
 @router.message(SendStates.waiting_edit)
-async def step_edit(message: Message, state: FSMContext) -> None:
+async def step_edit(message: Message, state: FSMContext, lang: str) -> None:
     new_text = (message.text or "").strip()
     if not new_text:
-        await message.answer("Пустой текст. Повтори или /cancel.")
+        await message.answer(t("send.empty_text", lang))
         return
     data = await state.get_data()
     action_id = data.get("action_id")
@@ -233,7 +228,7 @@ async def step_edit(message: Message, state: FSMContext) -> None:
         action = await get_pending_action(session, action_id)
         if action is None:
             await state.clear()
-            await message.answer("Сессия отправки потеряна. Запусти /send заново.")
+            await message.answer(t("send.session_lost", lang))
             return
         payload = json.loads(action.payload)
         payload["text"] = new_text
@@ -247,23 +242,23 @@ async def step_edit(message: Message, state: FSMContext) -> None:
 
     await state.clear()
     await message.answer(
-        f"🤔 <b>Готов отправить</b>\n\n→ <b>Кому:</b> {label}\n→ <b>Текст:</b>\n{new_text}",
-        reply_markup=_confirm_keyboard(action_id),
+        t("send.ready", lang, label=html.escape(label), text=html.escape(new_text)),
+        reply_markup=_confirm_keyboard(action_id, lang),
     )
 
 
 @router.callback_query(F.data.startswith("send:confirm:"))
-async def cb_confirm(callback: CallbackQuery, userbot_manager: UserbotManager) -> None:
+async def cb_confirm(callback: CallbackQuery, userbot_manager: UserbotManager, lang: str) -> None:
     action_id = int(callback.data.split(":")[2])
     client = userbot_manager.get_client(callback.from_user.id)
     if client is None:
-        await callback.answer("Сначала /login", show_alert=True)
+        await callback.answer(t("send.need_login_alert", lang), show_alert=True)
         return
 
     async with get_session() as session:
         action = await get_pending_action(session, action_id)
         if action is None:
-            await callback.answer("Действие не найдено или уже выполнено", show_alert=True)
+            await callback.answer(t("send.action_missing", lang), show_alert=True)
             return
         payload = json.loads(action.payload)
         peer_id = payload["peer_id"]
@@ -275,11 +270,11 @@ async def cb_confirm(callback: CallbackQuery, userbot_manager: UserbotManager) -
         await client.send_message(entity, text)
     except Exception as e:
         logger.exception("send_message failed")
-        await callback.answer("Ошибка при отправке", show_alert=True)
+        await callback.answer(t("send.error_alert", lang), show_alert=True)
         if callback.message:
-            await callback.message.edit_text(f"❌ Не удалось отправить: <code>{e}</code>")
+            await callback.message.edit_text(t("send.failed", lang, error=html.escape(str(e))))
         return
 
     if callback.message:
-        await callback.message.edit_text("✅ Сообщение отправлено.")
-    await callback.answer("Отправлено")
+        await callback.message.edit_text(t("send.sent", lang))
+    await callback.answer(t("send.sent_alert", lang))

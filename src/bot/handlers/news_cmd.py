@@ -1,4 +1,5 @@
 """/news <тема> и /news_channels — управление новостными каналами."""
+import html
 import re
 
 from aiogram import F, Router
@@ -14,6 +15,7 @@ from src.db.repo import (
     set_news_source,
 )
 from src.db.session import get_session
+from src.i18n import t
 from src.userbot.manager import UserbotManager
 
 
@@ -26,18 +28,15 @@ HOURS_RE = re.compile(r"--hours\s*=?\s*(\d+)")
 
 
 @router.message(Command("news"))
-async def cmd_news(message: Message, command: CommandObject, userbot_manager: UserbotManager) -> None:
+async def cmd_news(message: Message, command: CommandObject, userbot_manager: UserbotManager, lang: str) -> None:
     client = userbot_manager.get_client(message.from_user.id)
     if client is None:
-        await message.answer("Сначала /login.")
+        await message.answer(t("common.need_login", lang))
         return
 
     raw = (command.args or "").strip()
     if not raw:
-        await message.answer(
-            "Использование: <code>/news тема [--hours=24]</code>\n"
-            "Например: <code>/news AI и регулирование --hours=48</code>"
-        )
+        await message.answer(t("news.usage", lang))
         return
 
     # парсим --hours
@@ -53,19 +52,19 @@ async def cmd_news(message: Message, command: CommandObject, userbot_manager: Us
 
     topic = raw
     if not topic:
-        await message.answer("Укажи тему после команды.")
+        await message.answer(t("news.need_topic", lang))
         return
 
-    await message.answer(f"📰 Готовлю дайджест по «<i>{topic}</i>» за последние {hours}ч…")
+    await message.answer(t("news.preparing", lang, topic=html.escape(topic), hours=hours))
     text = await build_news_digest(client, message.from_user.id, topic, hours=hours)
     await message.answer(text, disable_web_page_preview=True)
 
 
 @router.message(Command("news_channels"))
-async def cmd_news_channels(message: Message, userbot_manager: UserbotManager) -> None:
+async def cmd_news_channels(message: Message, userbot_manager: UserbotManager, lang: str) -> None:
     client = userbot_manager.get_client(message.from_user.id)
     if client is None:
-        await message.answer("Сначала /login.")
+        await message.answer(t("common.need_login", lang))
         return
 
     async with get_session() as session:
@@ -73,16 +72,11 @@ async def cmd_news_channels(message: Message, userbot_manager: UserbotManager) -
         channels = await list_contacts(session, owner, kinds=("channel",))
 
     if not channels:
-        await message.answer("Каналов в БД нет. Запусти /sync.")
+        await message.answer(t("news.channels_empty", lang))
         return
 
     marked = sum(1 for c in channels if c.is_news_source)
-    await message.answer(
-        f"📰 <b>Каналы для /news</b>\n\n"
-        f"Всего каналов: {len(channels)}\n"
-        f"Помечено как источники: <b>{marked}</b>\n\n"
-        "Тапни по каналу, чтобы переключить статус. Если ни один не помечен — /news берёт все."
-    )
+    await message.answer(t("news.channels_header", lang, total=len(channels), marked=marked))
 
     # выводим пачками по 25 кнопок (Telegram-лимит ~100 кнопок в одном сообщении, но 1 строка ≤ 8)
     chunk = 20
@@ -92,11 +86,11 @@ async def cmd_news_channels(message: Message, userbot_manager: UserbotManager) -
             mark = "✅" if c.is_news_source else "▫"
             label = f"{mark} {c.display_name[:40]}"
             kb.row(InlineKeyboardButton(text=label, callback_data=f"news:tog:{c.peer_id}"))
-        await message.answer(f"Список ({i + 1}–{i + len(channels[i:i+chunk])}):", reply_markup=kb.as_markup())
+        await message.answer(t("news.channels_list", lang, first=i + 1, last=i + len(channels[i:i + chunk])), reply_markup=kb.as_markup())
 
 
 @router.callback_query(F.data.startswith("news:tog:"))
-async def cb_toggle(callback: CallbackQuery) -> None:
+async def cb_toggle(callback: CallbackQuery, lang: str) -> None:
     peer_id = int(callback.data.split(":")[2])
     async with get_session() as session:
         owner = await get_or_create_user(session, callback.from_user.id)
@@ -104,7 +98,7 @@ async def cb_toggle(callback: CallbackQuery) -> None:
         contacts = await list_contacts(session, owner, kinds=("channel",))
         target = next((c for c in contacts if c.peer_id == peer_id), None)
         if target is None:
-            await callback.answer("Канал не найден", show_alert=True)
+            await callback.answer(t("news.channel_missing", lang), show_alert=True)
             return
         new_value = not target.is_news_source
         await set_news_source(session, owner, peer_id, new_value)
@@ -123,4 +117,4 @@ async def cb_toggle(callback: CallbackQuery) -> None:
             new_kb.append(new_row)
         from aiogram.types import InlineKeyboardMarkup
         await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=new_kb))
-    await callback.answer("Включено" if new_value else "Выключено")
+    await callback.answer(t("news.on" if new_value else "news.off", lang))

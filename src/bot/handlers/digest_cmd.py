@@ -9,6 +9,7 @@ from src.core.digest import build_digest
 from src.core.timeutil import tz_short
 from src.db.repo import get_or_create_user
 from src.db.session import get_session
+from src.i18n import t
 
 
 router = Router(name="digest_cmd")
@@ -19,7 +20,7 @@ HM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
 @router.message(Command("digest"))
-async def cmd_digest(message: Message, command: CommandObject) -> None:
+async def cmd_digest(message: Message, command: CommandObject, lang: str) -> None:
     arg = (command.args or "").strip().lower()
 
     if not arg or arg == "now":
@@ -27,41 +28,33 @@ async def cmd_digest(message: Message, command: CommandObject) -> None:
         await message.answer(text)
         return
 
-    if arg in {"on", "enable", "вкл"}:
+    if arg in {"on", "enable", "вкл", "увімк", "开"}:
         async with get_session() as session:
             owner = await get_or_create_user(session, message.from_user.id)
             owner.settings.digest_enabled = True
             tz = owner.settings.timezone
             digest_time = owner.settings.digest_time
-        await message.answer(
-            f"☀ Дайджест включён. Время: {digest_time} · {tz_short(tz)}.\n"
-            "Изменить: /digest at HH:MM или /settings → Дайджест."
-        )
+        await message.answer(t("digest.enabled", lang, time=digest_time, tz=tz_short(tz)))
         return
 
-    if arg in {"off", "disable", "выкл"}:
+    if arg in {"off", "disable", "выкл", "вимк", "关"}:
         async with get_session() as session:
             owner = await get_or_create_user(session, message.from_user.id)
             owner.settings.digest_enabled = False
-        await message.answer("Дайджест выключен.")
+        await message.answer(t("digest.disabled", lang))
         return
 
     if arg.startswith("at "):
         hm = arg[3:].strip()
         if not HM_RE.match(hm):
-            await message.answer("Формат: <code>/digest at HH:MM</code> (в твоём TZ, напр. <code>06:30</code>)")
+            await message.answer(t("digest.bad_time", lang))
             return
         async with get_session() as session:
             owner = await get_or_create_user(session, message.from_user.id)
             owner.settings.digest_time = hm
             owner.settings.digest_enabled = True
             tz = owner.settings.timezone
-        await message.answer(f"☀ Дайджест будет в {hm} ежедневно · {tz_short(tz)}.")
+        await message.answer(t("digest.scheduled", lang, time=hm, tz=tz_short(tz)))
         return
 
-    await message.answer(
-        "Использование:\n"
-        "<code>/digest</code> — собрать сейчас\n"
-        "<code>/digest on</code> | <code>off</code>\n"
-        "<code>/digest at HH:MM</code> (в твоём часовом поясе)"
-    )
+    await message.answer(t("digest.usage", lang))

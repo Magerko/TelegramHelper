@@ -1,5 +1,6 @@
 """Напоминания о Commitment'ах: пинги об overdue и о приближении дедлайна."""
 import asyncio
+import html
 import logging
 from datetime import datetime, timedelta
 
@@ -11,6 +12,7 @@ from src.core.timeutil import fmt_local
 from src.db.models import Commitment
 from src.db.repo import get_or_create_user, update_commitment_status
 from src.db.session import get_session
+from src.i18n import get_lang, t
 
 
 logger = logging.getLogger(__name__)
@@ -56,22 +58,14 @@ async def _check_once(owner_telegram_id: int) -> None:
     if not to_remind:
         return
 
+    lang = await get_lang(owner_telegram_id)
     for commitment, reason in to_remind:
-        who = "Я" if commitment.direction == "mine" else (commitment.peer_name or "Они")
+        who = t("reminders.who_me", lang) if commitment.direction == "mine" else (
+            commitment.peer_name or t("reminders.who_them", lang)
+        )
         d = fmt_local(commitment.deadline_at, tz_name)
-        if reason == "overdue":
-            text = (
-                f"⏰ <b>Просрочено</b>\n"
-                f"<b>{who}</b>: {commitment.text}\n"
-                f"Срок был: {d}"
-            )
-        else:
-            text = (
-                f"⏳ <b>Скоро дедлайн</b>\n"
-                f"<b>{who}</b>: {commitment.text}\n"
-                f"До: {d}"
-            )
-        await notifier.notify(text)
+        key = "reminders.overdue" if reason == "overdue" else "reminders.soon"
+        await notifier.notify(t(key, lang, who=html.escape(who), text=html.escape(commitment.text), deadline=d))
 
     # помечаем reminded чтобы не дублировать
     async with get_session() as session:

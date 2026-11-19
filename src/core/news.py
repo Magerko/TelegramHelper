@@ -16,6 +16,7 @@ from src.core.timeutil import now_in_tz
 from src.db.models import Contact, User
 from src.db.repo import get_or_create_user, list_contacts, list_news_topics
 from src.db.session import get_session
+from src.i18n import get_lang, lang_instruction, t
 from src.llm.base import ChatMessage, LLMProvider
 from src.llm.errors import ModelUnavailableError
 
@@ -93,6 +94,7 @@ async def build_news_digest(
     provider_override: LLMProvider | None = None,
 ) -> str:
     """Готовит дайджест. Если only_marked_sources=False — берёт все подписанные каналы."""
+    lang = await get_lang(owner_telegram_id)
     async with get_session() as session:
         owner: User = await get_or_create_user(session, owner_telegram_id)
         channels = await list_contacts(
@@ -111,13 +113,13 @@ async def build_news_digest(
         heavy = owner.settings.use_heavy_model
 
     if provider is None:
-        return "Не задан LLM-ключ. Настрой в /settings → LLM."
+        return t("news.no_key", lang)
     if not channels:
-        return "Не нашёл каналов. Сначала /sync, потом помечь нужные через /news_channels."
+        return t("news.no_channels", lang)
 
     posts = await _gather_posts(client, channels, hours=hours, per_channel_limit=per_channel_limit)
     if not posts:
-        return f"За последние {hours}ч в твоих каналах постов не нашёл."
+        return t("news.no_posts", lang, hours=hours)
 
     # topic and posts go out in one batched request instead of one request per post
     topic_vec = None
@@ -163,7 +165,7 @@ async def build_news_digest(
     )
     raw = await provider.chat(
         [
-            ChatMessage(role="system", content=NEWS_SYSTEM),
+            ChatMessage(role="system", content=NEWS_SYSTEM + lang_instruction(lang)),
             ChatMessage(role="user", content=user_prompt),
         ],
         heavy=heavy,
@@ -198,7 +200,7 @@ async def news_scheduler_loop() -> None:
                     logger.warning("news scheduler: no userbot client for owner %s", owner_id)
                 else:
                     await notifier.notify(
-                        f"📰 <b>Авто-новости</b> · {len(topics_to_run)} тем(ы)…"
+                        t("news.auto_start", await get_lang(owner_id), n=len(topics_to_run))
                     )
                     for topic, hours in topics_to_run:
                         try:
