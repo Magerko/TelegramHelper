@@ -29,6 +29,18 @@ MESSAGES = {
         "uk": "Контакт не знайдено. Спробуй /sync.",
         "zh": "未找到联系人。请先试试 /sync。",
     },
+    "smart.confirm_allow": {
+        "en": "Did you mean <b>{name}</b>? Smart auto-replies will go to the person you pick. Choose:",
+        "ru": "Ты имел в виду <b>{name}</b>? Умные авто-ответы будут уходить выбранному человеку. Выбери:",
+        "uk": "Ти мав на увазі <b>{name}</b>? Розумні автовідповіді надходитимуть вибраній людині. Обери:",
+        "zh": "你指的是 <b>{name}</b> 吗？智能自动回复会发给你选择的人。请选择：",
+    },
+    "smart.confirm_deny": {
+        "en": "Did you mean <b>{name}</b>? Pick the person to remove from the smart auto-reply list:",
+        "ru": "Ты имел в виду <b>{name}</b>? Выбери, кого убрать из списка умного авто-ответа:",
+        "uk": "Ти мав на увазі <b>{name}</b>? Обери, кого прибрати зі списку розумної автовідповіді:",
+        "zh": "你指的是 <b>{name}</b> 吗？请选择要从智能自动回复名单中移除的人：",
+    },
     "smart.allowed": {
         "en": "✅ <b>{name}</b> is on the smart auto-reply list.",
         "ru": "✅ <b>{name}</b> добавлен(а) в список умного авто-ответа.",
