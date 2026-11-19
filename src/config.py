@@ -29,10 +29,11 @@ class Settings(BaseSettings):
     owner_telegram_id: int = Field(..., description="Telegram user_id единственного владельца")
     encryption_key: str = Field(..., description="Fernet-ключ (base64)")
     database_url: str = Field("sqlite+aiosqlite:///data/app.db")
+    data_path: str = Field("", validation_alias="DATA_DIR")
 
     @property
     def data_dir(self) -> Path:
-        path = PROJECT_ROOT / "data"
+        path = Path(self.data_path) if self.data_path else PROJECT_ROOT / "data"
         path.mkdir(parents=True, exist_ok=True)
         return path
 
