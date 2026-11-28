@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -468,10 +469,15 @@ def action_ref(action: PendingAction) -> str:
     return f"{action.id}:{action.nonce}"
 
 
+_ACTION_ID = re.compile(r"[0-9]{1,18}")
+_ACTION_NONCE = re.compile(r"[0-9a-f]{1,32}")
+
+
 def parse_action_ref(ref: str | None) -> tuple[int, str] | None:
     """The (id, nonce) of a button, or None when the callback data is not one of ours."""
     parts = (ref or "").split(":")
-    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isalnum() or len(parts[0]) > 18:
+    # str.isdigit()/isalnum() accept "²", "١", "é"; those would crash int() and hmac.compare_digest
+    if len(parts) != 2 or not _ACTION_ID.fullmatch(parts[0]) or not _ACTION_NONCE.fullmatch(parts[1]):
         return None
     return int(parts[0]), parts[1]
 

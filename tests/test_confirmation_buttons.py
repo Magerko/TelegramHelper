@@ -136,7 +136,9 @@ async def test_each_handler_accepts_only_its_own_kind(db):
     await send.cb_edit(cb, AsyncMock(), "ru")
     refused(cb)
 
-    await send.cb_cancel(button(f"send:cancel:{action_ref(setting)}"), AsyncMock(), "ru")
+    cb = button(f"send:cancel:{action_ref(setting)}")
+    await send.cb_cancel(cb, AsyncMock(), "ru")  # used to edit the message to "cancelled" and drop the buttons
+    refused(cb)
 
     cb = button(f"setc:yes:{action_ref(outgoing)}")
     await setting_confirm.cb_yes(cb, "ru")
@@ -194,3 +196,40 @@ async def test_the_agent_cannot_set_a_template_longer_than_in_settings(db):
 
     await free_text._exec_set_setting({"key": "auto_reply_text", "value": "a" * 1000}, message, "ru")
     assert "reply_markup" in message.answer.await_args.kwargs  # within the limit: asks for the button
+
+
+async def test_unusual_digits_and_letters_in_a_button_are_refused_not_raised(db):
+    action = await _setting_action()
+    for data in (f"setc:yes:²:{action.nonce}", f"setc:yes:١:{action.nonce}",
+                 f"setc:yes:{action.id}:é", f"setc:yes:{action.id}:{action.nonce[:-1]}é",
+                 f"setc:yes:{action.id}:{action.nonce.upper()}"):
+        cb = button(data)
+        await setting_confirm.cb_yes(cb, "ru")  # used to raise ValueError / TypeError
+        assert "не найдено" in refused(cb)
+    assert await _setting("auto_reply_enabled") is False and await _exists(action.id)
+
+
+async def test_cancel_of_a_real_send_still_cancels(db):
+    outgoing = await _send_action()
+    cb = button(f"send:cancel:{action_ref(outgoing)}")
+    await send.cb_cancel(cb, AsyncMock(), "ru")
+    cb.message.edit_text.assert_awaited_once()
+    assert not await _exists(outgoing.id)
+
+
+async def test_another_owners_action_is_not_found(db):
+    """find_pending_action must check who the action belongs to, not only its id and nonce."""
+    async with get_session() as session:
+        stranger = await get_or_create_user(session, 2)
+        foreign = await create_pending_action(session, user_id=stranger.id, kind="send_message",
+                                              payload=json.dumps({"peer_id": 42, "text": "x"}))
+    manager = Manager()
+    cb = button(f"send:confirm:{action_ref(foreign)}")  # pressed by owner 1
+    await send.cb_confirm(cb, manager, "ru")
+    refused(cb)
+    assert manager.client.sent == [] and await _exists(foreign.id)
+
+    from src.db.repo import find_pending_action
+    async with get_session() as session:
+        mine = await get_or_create_user(session, 1)
+        assert (await find_pending_action(session, action_ref(foreign), kind="send_message", user_id=mine.id))[0] is None

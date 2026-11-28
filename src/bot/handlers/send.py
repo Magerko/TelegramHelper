@@ -213,9 +213,12 @@ async def cb_cancel(callback: CallbackQuery, state: FSMContext, lang: str) -> No
         async with get_session() as session:
             owner = await get_or_create_user(session, callback.from_user.id)
             # only the send this button was made for; another kind or a reused id is left alone
-            action, _ = await find_pending_action(session, ref, kind=KIND, user_id=owner.id)
+            action, status = await find_pending_action(session, ref, kind=KIND, user_id=owner.id)
             if action is not None:
                 await session.delete(action)
+        if action is None:  # not ours or already gone: the message must not claim a cancel that did not happen
+            await callback.answer(_refusal(status, lang), show_alert=True)
+            return
     await state.clear()
     if callback.message:
         await callback.message.edit_text(t("send.cancelled", lang))
