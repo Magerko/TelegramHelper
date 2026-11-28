@@ -1,6 +1,7 @@
 import asyncio
 import logging
 
+from src import __version__
 from src.bot.app import create_bot, run_bot
 from src.core.auto_sync import auto_sync_loop
 from src.core.digest import digest_scheduler_loop
@@ -23,7 +24,7 @@ async def main() -> None:
         level=logging.INFO,
         format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
     )
-    logger.info("Starting TelegramAssistant")
+    logger.info("Starting TelegramAssistant v%s", __version__)
 
     # before the key and the database: both write into this directory
     try:

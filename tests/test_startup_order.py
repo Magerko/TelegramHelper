@@ -56,3 +56,19 @@ def test_a_missing_encryption_key_stops_with_a_non_zero_exit_code(monkeypatch):
     with pytest.raises(SystemExit) as stop:
         app_main.run()
     assert stop.value.code == 1
+
+
+def test_the_version_is_logged_at_start(monkeypatch, caplog):
+    import re
+
+    from src import __version__
+
+    assert re.fullmatch(r"\d+\.\d+\.\d+", __version__)
+
+    def stop(path):
+        raise app_main.DataDirError("stop here")
+
+    monkeypatch.setattr(app_main, "ensure_writable", stop)
+    with caplog.at_level(logging.INFO), __import__("pytest").raises(SystemExit):
+        app_main.run()
+    assert f"v{__version__}" in caplog.text
