@@ -504,16 +504,6 @@ async def find_pending_action(
     return action, "ok"
 
 
-async def get_pending_action(session: AsyncSession, action_id: int) -> PendingAction | None:
-    return await session.get(PendingAction, action_id)
-
-
-async def delete_pending_action(session: AsyncSession, action_id: int) -> None:
-    pa = await session.get(PendingAction, action_id)
-    if pa is not None:
-        await session.delete(pa)
-
-
 async def list_news_topics(
     session: AsyncSession,
     user: User,
