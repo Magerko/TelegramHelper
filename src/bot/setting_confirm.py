@@ -13,10 +13,10 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from src.bot.filters import OwnerOnly
 from src.core.reply_guard import contains_risky_content
 from src.db.repo import (
+    action_ref,
     create_pending_action,
-    delete_pending_action,
+    find_pending_action,
     get_or_create_user,
-    get_pending_action,
 )
 from src.db.session import get_session
 from src.i18n import t
@@ -62,8 +62,8 @@ async def ask(message: Message, key: str, value, lang: str) -> None:
         )
     kb = InlineKeyboardBuilder()
     kb.row(
-        InlineKeyboardButton(text=t("confirm.btn.apply", lang), callback_data=f"setc:yes:{action.id}"),
-        InlineKeyboardButton(text=t("send.btn.cancel", lang), callback_data=f"setc:no:{action.id}"),
+        InlineKeyboardButton(text=t("confirm.btn.apply", lang), callback_data=f"setc:yes:{action_ref(action)}"),
+        InlineKeyboardButton(text=t("send.btn.cancel", lang), callback_data=f"setc:no:{action_ref(action)}"),
     )
     warning = t("confirm.risky_text", lang) if risky else ""
     await message.answer(
@@ -72,11 +72,22 @@ async def ask(message: Message, key: str, value, lang: str) -> None:
     )
 
 
+def _refusal(status: str, lang: str) -> str:
+    return t("send.action_expired" if status == "expired" else "send.action_missing", lang)
+
+
 @router.callback_query(F.data.startswith("setc:no:"))
 async def cb_no(callback: CallbackQuery, lang: str) -> None:
-    action_id = int(callback.data.split(":")[2])
     async with get_session() as session:
-        await delete_pending_action(session, action_id)
+        owner = await get_or_create_user(session, callback.from_user.id)
+        action, status = await find_pending_action(
+            session, callback.data.removeprefix("setc:no:"), kind=_KIND, user_id=owner.id,
+        )
+        if action is not None:
+            await session.delete(action)
+    if action is None:
+        await callback.answer(_refusal(status, lang), show_alert=True)
+        return
     if callback.message:
         await callback.message.edit_text(t("confirm.declined", lang))
     await callback.answer()
@@ -86,19 +97,20 @@ async def cb_no(callback: CallbackQuery, lang: str) -> None:
 async def cb_yes(callback: CallbackQuery, lang: str) -> None:
     from src.bot.handlers.free_text import SETTING_FIELDS, _coerce_setting_value
 
-    action_id = int(callback.data.split(":")[2])
     async with get_session() as session:
-        action = await get_pending_action(session, action_id)
-        if action is None or action.kind != _KIND:
-            await callback.answer(t("send.action_missing", lang), show_alert=True)
+        owner = await get_or_create_user(session, callback.from_user.id)
+        action, status = await find_pending_action(
+            session, callback.data.removeprefix("setc:yes:"), kind=_KIND, user_id=owner.id,
+        )
+        if action is None:
+            await callback.answer(_refusal(status, lang), show_alert=True)
             return
         payload = json.loads(action.payload)
         key, raw = payload["key"], payload["value"]
         spec = SETTING_FIELDS.get(key)
         value, err = (None, "unknown") if spec is None else _coerce_setting_value(spec, raw, key)
-        await delete_pending_action(session, action_id)
+        await session.delete(action)
         if err is None:
-            owner = await get_or_create_user(session, callback.from_user.id)
             setattr(owner.settings, key, value)
     if callback.message:
         await callback.message.edit_text(

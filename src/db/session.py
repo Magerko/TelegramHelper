@@ -96,13 +96,15 @@ _NEW_COLUMNS: list[tuple[str, str, str]] = [
     ("contacts", "smart_reply_allowed", "BOOLEAN NOT NULL DEFAULT 0"),
     ("user_settings", "auto_reply_daily_per_peer", "INTEGER NOT NULL DEFAULT 3"),
     ("user_settings", "auto_reply_daily_total", "INTEGER NOT NULL DEFAULT 30"),
+    # actions made before this column have no nonce, so their old buttons never match
+    ("pending_actions", "nonce", "VARCHAR(32) NOT NULL DEFAULT ''"),
 ]
 
 
 def _add_missing_columns(sync_conn) -> None:
     for table, column, ddl in _NEW_COLUMNS:
         existing = {row[1] for row in sync_conn.execute(text(f"PRAGMA table_info({table})"))}
-        if column not in existing:
+        if existing and column not in existing:  # no table at all: create_all makes it with every column
             sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
 
 

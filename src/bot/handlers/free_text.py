@@ -14,7 +14,7 @@ from src.bot import setting_confirm
 from src.bot.filters import OwnerOnly
 from src.config import settings as app_settings
 from src.core.agent import route_intent
-from src.core.setting_limits import NUMERIC_RANGES, in_range
+from src.core.setting_limits import MAX_AUTO_REPLY_TEXT, NUMERIC_RANGES, in_range
 from src.core.chat_service import load_chat
 from src.core.commitment_extractor import extract_and_save_commitments
 from src.core.contact_resolver import resolve
@@ -26,6 +26,7 @@ from src.core.text_sanitizer import sanitize_html
 from src.core.timeutil import fmt_local, is_valid_tz, now_in_tz, tz_short
 from src.core.transcription import transcription_service
 from src.db.repo import (
+    action_ref,
     add_commitment,
     add_news_topic,
     create_pending_action,
@@ -109,6 +110,8 @@ def _coerce_setting_value(spec: str, raw, key: str | None = None):
     if spec == "str":
         if not isinstance(raw, str) or not raw.strip():
             return None, "ft.err.str"
+        if key == "auto_reply_text" and len(raw.strip()) > MAX_AUTO_REPLY_TEXT:
+            return None, f"ft.err.too_long:{MAX_AUTO_REPLY_TEXT}"
         return raw.strip(), None
     if spec == "hm":
         if isinstance(raw, str) and _HM_RE.match(raw.strip()):
@@ -126,13 +129,13 @@ def _coerce_setting_value(spec: str, raw, key: str | None = None):
     return None, "ft.err.type"
 
 
-def _confirm_keyboard(action_id: int, lang: str):
+def _confirm_keyboard(ref: str, lang: str):
     kb = InlineKeyboardBuilder()
     kb.row(
-        InlineKeyboardButton(text=t("send.btn.send", lang), callback_data=f"send:confirm:{action_id}"),
-        InlineKeyboardButton(text=t("send.btn.edit", lang), callback_data=f"send:edit:{action_id}"),
+        InlineKeyboardButton(text=t("send.btn.send", lang), callback_data=f"send:confirm:{ref}"),
+        InlineKeyboardButton(text=t("send.btn.edit", lang), callback_data=f"send:edit:{ref}"),
     )
-    kb.row(InlineKeyboardButton(text=t("send.btn.cancel", lang), callback_data=f"send:cancel:{action_id}"))
+    kb.row(InlineKeyboardButton(text=t("send.btn.cancel", lang), callback_data=f"send:cancel:{ref}"))
     return kb.as_markup()
 
 
@@ -221,7 +224,7 @@ async def _execute_intent(intent, message, state, userbot_manager, *, tz_name: s
                 )
             await message.answer(
                 t("send.ready", lang, label=html.escape(target.label()), text=html.escape(text)),
-                reply_markup=_confirm_keyboard(action.id, lang),
+                reply_markup=_confirm_keyboard(action_ref(action), lang),
             )
         else:
             await state.set_data({"send_text": text})
@@ -340,7 +343,7 @@ async def _execute_intent(intent, message, state, userbot_manager, *, tz_name: s
             )
         await message.answer(
             t("chat.draft_title", lang, name=html.escape(contact.display_name), draft=html.escape(draft)),
-            reply_markup=_confirm_keyboard(action.id, lang),
+            reply_markup=_confirm_keyboard(action_ref(action), lang),
         )
 
     elif kind == "catchup":

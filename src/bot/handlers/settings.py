@@ -14,7 +14,7 @@ from src.bot.filters import OwnerOnly
 from src.bot.states import SettingsStates
 from src.config import settings as app_settings
 from src.core.defaults import effective_auto_reply_text
-from src.core.setting_limits import NUMERIC_RANGES, clamp
+from src.core.setting_limits import MAX_AUTO_REPLY_TEXT, NUMERIC_RANGES, clamp
 from src.core.timeutil import TZ_PRESETS, is_valid_tz, tz_short
 from src.db.repo import get_api_key, get_or_create_user, upsert_api_key
 from src.db.session import get_session
@@ -563,7 +563,7 @@ async def step_auto_reply_text(message: Message, state: FSMContext, lang: str) -
     if not text:
         await message.answer(t("settings.empty_text", lang))
         return
-    if len(text) > 1000:
+    if len(text) > MAX_AUTO_REPLY_TEXT:
         await message.answer(t("settings.text_too_long", lang))
         return
     await state.clear()

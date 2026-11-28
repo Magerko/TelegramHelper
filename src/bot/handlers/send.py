@@ -12,11 +12,11 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from src.bot.filters import OwnerOnly
 from src.core.contact_resolver import ContactCandidate, resolve
 from src.db.repo import (
+    action_ref,
     create_pending_action,
-    delete_pending_action,
+    find_pending_action,
     get_contact,
     get_or_create_user,
-    get_pending_action,
 )
 from src.db.session import get_session
 from src.i18n import t
@@ -57,14 +57,22 @@ def _parse_json(text: str) -> dict:
         return {}
 
 
-def _confirm_keyboard(action_id: int, lang: str):
+KIND = "send_message"
+
+
+def _confirm_keyboard(ref: str, lang: str):
+    """ref is action_ref(action): the id and the nonce of the pending send."""
     kb = InlineKeyboardBuilder()
     kb.row(
-        InlineKeyboardButton(text=t("send.btn.send", lang), callback_data=f"send:confirm:{action_id}"),
-        InlineKeyboardButton(text=t("send.btn.edit", lang), callback_data=f"send:edit:{action_id}"),
+        InlineKeyboardButton(text=t("send.btn.send", lang), callback_data=f"send:confirm:{ref}"),
+        InlineKeyboardButton(text=t("send.btn.edit", lang), callback_data=f"send:edit:{ref}"),
     )
-    kb.row(InlineKeyboardButton(text=t("send.btn.cancel", lang), callback_data=f"send:cancel:{action_id}"))
+    kb.row(InlineKeyboardButton(text=t("send.btn.cancel", lang), callback_data=f"send:cancel:{ref}"))
     return kb.as_markup()
+
+
+def _refusal(status: str, lang: str) -> str:
+    return t("send.action_expired" if status == "expired" else "send.action_missing", lang)
 
 
 def _candidates_keyboard(candidates: list[ContactCandidate], message_text: str, lang: str):
@@ -159,17 +167,21 @@ async def _create_and_confirm(
     payload = json.dumps({"peer_id": peer_id, "text": text}, ensure_ascii=False)
     async with get_session() as session:
         owner = await get_or_create_user(session, owner_telegram_id)
-        action = await create_pending_action(session, user_id=owner.id, kind="send_message", payload=payload)
+        action = await create_pending_action(session, user_id=owner.id, kind=KIND, payload=payload)
 
     await message.answer(
         t("send.ready", lang, label=html.escape(label), text=html.escape(text)),
-        reply_markup=_confirm_keyboard(action.id, lang),
+        reply_markup=_confirm_keyboard(action_ref(action), lang),
     )
 
 
 @router.callback_query(F.data.startswith("send:pick:"))
 async def cb_pick(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
-    peer_id = int(callback.data.split(":")[2])
+    raw_peer = callback.data.removeprefix("send:pick:")
+    if not raw_peer.lstrip("-").isdigit():
+        await callback.answer(t("send.action_missing", lang), show_alert=True)
+        return
+    peer_id = int(raw_peer)
     data = await state.get_data()
     text = data.get("send_text")
     if not text:
@@ -183,24 +195,27 @@ async def cb_pick(callback: CallbackQuery, state: FSMContext, lang: str) -> None
     payload = json.dumps({"peer_id": peer_id, "text": text}, ensure_ascii=False)
     async with get_session() as session:
         owner = await get_or_create_user(session, callback.from_user.id)
-        action = await create_pending_action(session, user_id=owner.id, kind="send_message", payload=payload)
+        action = await create_pending_action(session, user_id=owner.id, kind=KIND, payload=payload)
 
     await state.clear()
     if callback.message:
         await callback.message.edit_text(
             t("send.ready", lang, label=html.escape(label), text=html.escape(text)),
-            reply_markup=_confirm_keyboard(action.id, lang),
+            reply_markup=_confirm_keyboard(action_ref(action), lang),
         )
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("send:cancel:"))
 async def cb_cancel(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
-    parts = callback.data.split(":")
-    action_id = int(parts[2]) if len(parts) > 2 else 0
-    if action_id:
+    ref = callback.data.removeprefix("send:cancel:")
+    if ref != "0":  # "0" is the cancel button of the recipient choice: nothing is pending yet
         async with get_session() as session:
-            await delete_pending_action(session, action_id)
+            owner = await get_or_create_user(session, callback.from_user.id)
+            # only the send this button was made for; another kind or a reused id is left alone
+            action, _ = await find_pending_action(session, ref, kind=KIND, user_id=owner.id)
+            if action is not None:
+                await session.delete(action)
     await state.clear()
     if callback.message:
         await callback.message.edit_text(t("send.cancelled", lang))
@@ -209,9 +224,15 @@ async def cb_cancel(callback: CallbackQuery, state: FSMContext, lang: str) -> No
 
 @router.callback_query(F.data.startswith("send:edit:"))
 async def cb_edit(callback: CallbackQuery, state: FSMContext, lang: str) -> None:
-    action_id = int(callback.data.split(":")[2])
+    ref = callback.data.removeprefix("send:edit:")
+    async with get_session() as session:
+        owner = await get_or_create_user(session, callback.from_user.id)
+        action, status = await find_pending_action(session, ref, kind=KIND, user_id=owner.id)
+    if action is None:
+        await callback.answer(_refusal(status, lang), show_alert=True)
+        return
     await state.set_state(SendStates.waiting_edit)
-    await state.set_data({"action_id": action_id})
+    await state.set_data({"action_ref": ref})
     await callback.message.answer(t("send.ask_edit", lang))
     await callback.answer()
 
@@ -223,12 +244,13 @@ async def step_edit(message: Message, state: FSMContext, lang: str) -> None:
         await message.answer(t("send.empty_text", lang))
         return
     data = await state.get_data()
-    action_id = data.get("action_id")
+    ref = data.get("action_ref")
     async with get_session() as session:
-        action = await get_pending_action(session, action_id)
+        owner = await get_or_create_user(session, message.from_user.id)
+        action, status = await find_pending_action(session, ref, kind=KIND, user_id=owner.id)
         if action is None:
             await state.clear()
-            await message.answer(t("send.session_lost", lang))
+            await message.answer(_refusal(status, lang) if status == "expired" else t("send.session_lost", lang))
             return
         payload = json.loads(action.payload)
         payload["text"] = new_text
@@ -243,27 +265,28 @@ async def step_edit(message: Message, state: FSMContext, lang: str) -> None:
     await state.clear()
     await message.answer(
         t("send.ready", lang, label=html.escape(label), text=html.escape(new_text)),
-        reply_markup=_confirm_keyboard(action_id, lang),
+        reply_markup=_confirm_keyboard(ref, lang),
     )
 
 
 @router.callback_query(F.data.startswith("send:confirm:"))
 async def cb_confirm(callback: CallbackQuery, userbot_manager: UserbotManager, lang: str) -> None:
-    action_id = int(callback.data.split(":")[2])
+    ref = callback.data.removeprefix("send:confirm:")
     client = userbot_manager.get_client(callback.from_user.id)
     if client is None:
         await callback.answer(t("send.need_login_alert", lang), show_alert=True)
         return
 
     async with get_session() as session:
-        action = await get_pending_action(session, action_id)
+        owner = await get_or_create_user(session, callback.from_user.id)
+        action, status = await find_pending_action(session, ref, kind=KIND, user_id=owner.id)
         if action is None:
-            await callback.answer(t("send.action_missing", lang), show_alert=True)
+            await callback.answer(_refusal(status, lang), show_alert=True)
             return
         payload = json.loads(action.payload)
         peer_id = payload["peer_id"]
         text = payload["text"]
-        await delete_pending_action(session, action_id)
+        await session.delete(action)
 
     try:
         entity = await client.get_entity(peer_id)

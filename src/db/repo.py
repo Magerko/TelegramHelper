@@ -1,6 +1,8 @@
 import asyncio
+import hmac
+import secrets
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, text as sql_text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -441,6 +443,9 @@ async def list_recent_auto_replies(
     return list(result.scalars().all())
 
 
+PENDING_ACTION_TTL = timedelta(hours=24)
+
+
 async def create_pending_action(
     session: AsyncSession,
     *,
@@ -448,10 +453,55 @@ async def create_pending_action(
     kind: str,
     payload: str,
 ) -> PendingAction:
-    pa = PendingAction(user_id=user_id, kind=kind, payload=payload)
+    await session.execute(
+        sql_text("DELETE FROM pending_actions WHERE created_at < :t"),
+        {"t": datetime.utcnow() - PENDING_ACTION_TTL},
+    )
+    pa = PendingAction(user_id=user_id, kind=kind, payload=payload, nonce=secrets.token_hex(8))
     session.add(pa)
     await session.flush()
     return pa
+
+
+def action_ref(action: PendingAction) -> str:
+    """What a confirmation button carries: "<id>:<nonce>"."""
+    return f"{action.id}:{action.nonce}"
+
+
+def parse_action_ref(ref: str | None) -> tuple[int, str] | None:
+    """The (id, nonce) of a button, or None when the callback data is not one of ours."""
+    parts = (ref or "").split(":")
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isalnum() or len(parts[0]) > 18:
+        return None
+    return int(parts[0]), parts[1]
+
+
+async def find_pending_action(
+    session: AsyncSession,
+    ref: str | None,
+    *,
+    kind: str,
+    user_id: int,
+) -> tuple[PendingAction | None, str]:
+    """The action a button points at, checked against its nonce, kind, owner and age.
+    Returns (action, "ok") or (None, "missing" | "expired"); an expired action is deleted."""
+    parsed = parse_action_ref(ref)
+    if parsed is None:
+        return None, "missing"
+    action_id, nonce = parsed
+    action = await session.get(PendingAction, action_id)
+    if (
+        action is None
+        or action.kind != kind
+        or action.user_id != user_id
+        or not action.nonce
+        or not hmac.compare_digest(action.nonce, nonce)
+    ):
+        return None, "missing"
+    if action.created_at is None or datetime.utcnow() - action.created_at > PENDING_ACTION_TTL:
+        await session.delete(action)
+        return None, "expired"
+    return action, "ok"
 
 
 async def get_pending_action(session: AsyncSession, action_id: int) -> PendingAction | None:

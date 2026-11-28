@@ -1,5 +1,8 @@
 """Allowed ranges of numeric settings. Values come from buttons and from the LLM agent, so they are clamped."""
 
+# the auto-reply template, whether typed in /settings or set by the agent
+MAX_AUTO_REPLY_TEXT = 1000
+
 # key -> (min, max)
 NUMERIC_RANGES: dict[str, tuple[int, int]] = {
     "auto_reply_cooldown_min": (1, 7 * 24 * 60),  # one minute .. seven days

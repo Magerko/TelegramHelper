@@ -34,6 +34,7 @@ MESSAGES = {
     "ft.err.tz": {"en": "no such IANA time zone", "ru": "не нашёл такой IANA timezone", "uk": "не знайшов такого IANA-часового поясу", "zh": "找不到该 IANA 时区"},
     "ft.err.choice": {"en": "allowed values: {options}", "ru": "допустимые значения: {options}", "uk": "допустимі значення: {options}", "zh": "可用的值：{options}"},
     "ft.err.range": {"en": "allowed range: {options}", "ru": "допустимый диапазон: {options}", "uk": "допустимий діапазон: {options}", "zh": "允许范围：{options}"},
+    "ft.err.too_long": {"en": "too long, at most {options} characters", "ru": "слишком длинно, не больше {options} символов", "uk": "задовго, не більше {options} символів", "zh": "太长，最多 {options} 个字符"},
     "ft.err.type": {"en": "unknown type", "ru": "неизвестный тип", "uk": "невідомий тип", "zh": "未知类型"},
     "ft.set_unknown_key": {"en": "I cannot change “{key}”.", "ru": "Не умею менять «{key}».", "uk": "Не вмію змінювати «{key}».", "zh": "我无法修改“{key}”。"},
     "ft.set_bad_value": {

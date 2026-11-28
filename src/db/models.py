@@ -205,9 +205,11 @@ class PendingAction(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(32))  # send_message | catchup_reply | ...
+    kind: Mapped[str] = mapped_column(String(32))  # send_message | set_setting
     payload: Mapped[str] = mapped_column(Text)  # JSON
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # random, also in the button: SQLite hands a freed id to the next action, the nonce tells them apart
+    nonce: Mapped[str] = mapped_column(String(32), default="")
 
 
 class NewsTopic(Base):

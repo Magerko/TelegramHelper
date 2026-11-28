@@ -49,6 +49,12 @@ MESSAGES = {
     "send.empty_text": {"en": "Empty text. Try again or /cancel.", "ru": "Пустой текст. Повтори или /cancel.", "uk": "Порожній текст. Повтори або /cancel.", "zh": "文本为空。请重试或 /cancel。"},
     "send.session_lost": {"en": "The sending session was lost. Run /send again.", "ru": "Сессия отправки потеряна. Запусти /send заново.", "uk": "Сесію надсилання втрачено. Запусти /send знову.", "zh": "发送会话已丢失。请重新运行 /send。"},
     "send.need_login_alert": {"en": "Run /login first", "ru": "Сначала /login", "uk": "Спершу /login", "zh": "请先 /login"},
+    "send.action_expired": {
+        "en": "⌛ This button has expired: confirmations are valid for 24 hours. Please ask again.",
+        "ru": "⌛ Кнопка устарела: подтверждения действуют 24 часа. Повтори запрос.",
+        "uk": "⌛ Кнопка застаріла: підтвердження діють 24 години. Повтори запит.",
+        "zh": "⌛ 此按钮已过期：确认的有效期为 24 小时。请重新发起请求。",
+    },
     "send.action_missing": {"en": "The action was not found or is already done", "ru": "Действие не найдено или уже выполнено", "uk": "Дію не знайдено або вже виконано", "zh": "未找到该操作，或已执行"},
     "send.error_alert": {"en": "Error while sending", "ru": "Ошибка при отправке", "uk": "Помилка під час надсилання", "zh": "发送时出错"},
     "send.failed": {"en": "❌ Could not send: <code>{error}</code>", "ru": "❌ Не удалось отправить: <code>{error}</code>", "uk": "❌ Не вдалося надіслати: <code>{error}</code>", "zh": "❌ 发送失败：<code>{error}</code>"},

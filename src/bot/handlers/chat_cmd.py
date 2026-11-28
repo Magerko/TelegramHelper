@@ -206,7 +206,7 @@ async def cb_draft(callback: CallbackQuery, userbot_manager: UserbotManager, lan
     draft = await draft_reply(provider, contact, messages, heavy=heavy)
     payload = json.dumps({"peer_id": peer_id, "text": draft}, ensure_ascii=False)
 
-    from src.db.repo import create_pending_action
+    from src.db.repo import action_ref, create_pending_action
     async with get_session() as session:
         owner = await get_or_create_user(session, callback.from_user.id)
         action = await create_pending_action(
@@ -215,8 +215,8 @@ async def cb_draft(callback: CallbackQuery, userbot_manager: UserbotManager, lan
 
     kb = InlineKeyboardBuilder()
     kb.row(
-        InlineKeyboardButton(text=t("chat.btn.send", lang), callback_data=f"send:confirm:{action.id}"),
-        InlineKeyboardButton(text=t("chat.btn.cancel", lang), callback_data=f"send:cancel:{action.id}"),
+        InlineKeyboardButton(text=t("chat.btn.send", lang), callback_data=f"send:confirm:{action_ref(action)}"),
+        InlineKeyboardButton(text=t("chat.btn.cancel", lang), callback_data=f"send:cancel:{action_ref(action)}"),
     )
     if callback.message:
         await callback.message.edit_text(
