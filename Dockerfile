@@ -17,7 +17,8 @@ ENV PYTHONUNBUFFERED=1 \
     XDG_CACHE_HOME=/app/data/cache \
     HF_HOME=/app/data/cache/huggingface
 
-# the bot runs without root rights: it handles other people's messages and downloads their files
+# uid 10001 for the optional unprivileged mode (APP_UID/APP_GID in .env); the default stays root,
+# so that ./data written by older root containers keeps working
 RUN groupadd --gid 10001 app && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin app
 
 WORKDIR /app
@@ -31,7 +32,5 @@ COPY main.py ./
 
 # data — монтируется томом снаружи (БД, сессии, qdrant, media, кэш моделей)
 RUN mkdir -p /app/data && chown -R app:app /app/data
-
-USER app
 
 CMD ["python", "main.py"]

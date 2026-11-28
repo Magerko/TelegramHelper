@@ -261,7 +261,7 @@ docker compose logs -f assistant
 - 镜像不会保存你与 control bot 的聊天（你在其中输入的 API 密钥和 2FA 密码）；旧版本保存的副本会在首次启动时从数据库中删除。
 - 他人指定的文件名绝不会成为路径：媒体保存为 `<聊天>_<消息>.<白名单后缀>`，大小和时长有限制，识别后文件即被删除。
 - 展示给你的 LLM 输出会经过清理：链接只有在指向传给模型的帖子时才可点击，其余以文字形式显示真实地址。
-- 容器以非 root 用户运行。
+- 容器丢弃了除写入 `./data` 所需的三项之外的全部 Linux 能力（capabilities）（保留 `CHOWN`、`DAC_OVERRIDE`、`FOWNER`），不能获得新的特权，并且可以选择以非 root 运行（见“更新”）。
 
 ---
 
@@ -278,14 +278,18 @@ docker compose up -d --build
 
 复制 `app.db` 时请连同 `app.db-wal` 和 `app.db-shm` 一起复制（SQLite 运行在 WAL 模式，只复制 `app.db` 可能缺少最新消息）。`cp -a data data-backup` 会做到这一点，先停止机器人再复制同样如此。
 
-**非 root 容器的一次性步骤。**容器不再以 root 运行（uid 10001）。旧的 root 容器创建的 `./data` 文件夹需要让该用户可写：
+**以非 root 运行容器（可选）。**默认情况下容器和旧版本一样以 root 运行，因此 `git pull` 之后现有的 `./data` 无需额外操作即可继续使用。同时它丢弃了除 `CHOWN`、`DAC_OVERRIDE` 和 `FOWNER` 之外的全部 Linux 能力，并以 `no-new-privileges` 运行。若要改为以无特权用户 uid 10001 运行（Linux 主机）：
 
 ```bash
-docker compose run --rm --user root --entrypoint chown assistant -R 10001:10001 /app/data
-# 或在主机上：sudo chown -R 10001:10001 data
+docker compose down
+mkdir -p data                        # 全新安装时需要：否则 Docker 会以 root 身份创建该文件夹
+sudo chown -R 10001:10001 data       # 在主机上执行
+echo 'APP_UID=10001' >> .env
+echo 'APP_GID=10001' >> .env
+docker compose up -d --build
 ```
 
-如果想以自己的用户运行，请在 `.env` 中写入 `APP_UID=<你的 uid>` 和 `APP_GID=<你的 gid>`（`id -u`、`id -g`），并把文件夹 `chown` 给它们。
+设置了 `APP_UID` 后，`docker-compose.yml` 中的 `cap_add` 块不再需要，可以删除；`cap_drop: ALL` 请保留。若想以自己的用户而不是 10001 运行，请把 `id -u` 和 `id -g` 的输出用于 `APP_UID`、`APP_GID` 和 `chown`。要改回 root，从 `.env` 中删除这两行即可。如果之后机器人报错 `attempt to write a readonly database`，说明漏掉了 `chown` 这一步。
 
 对你的影响：
 

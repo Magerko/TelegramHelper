@@ -261,7 +261,7 @@ Any setting can also be changed in conversation: "digest at 7 am", "turn the new
 - The mirror does not store your chat with the control bot (API keys and 2FA passwords typed there); older copies are removed from the database at the first start.
 - File names chosen by other people never become paths: media is saved as `<chat>_<message>.<whitelisted suffix>`, size and duration are limited, and the file is deleted after recognition.
 - LLM output shown to you is sanitized: links stay clickable only when they point to the posts that were passed to the model, others are printed as text with the real address.
-- The container runs as a non-root user.
+- The container drops every Linux capability except the three needed to write to `./data` (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`), cannot gain new privileges and can optionally run without root (see "Updating").
 
 ---
 
@@ -278,14 +278,18 @@ docker compose up -d --build
 
 Copy `app.db` together with its `app.db-wal` and `app.db-shm` files (SQLite runs in WAL mode; a copy of `app.db` alone can miss the latest messages). `cp -a data data-backup` does that, and so does stopping the bot first.
 
-**One-time step for the non-root container.** The container no longer runs as root (uid 10001). An existing `./data` folder created by the old root container must become writable for that user:
+**Running the container without root (optional).** By default the container runs as root, as older versions did, so an existing `./data` keeps working after `git pull` with no extra steps. It still drops every Linux capability except `CHOWN`, `DAC_OVERRIDE` and `FOWNER` and runs with `no-new-privileges`. To run it as the unprivileged user uid 10001 instead (Linux host):
 
 ```bash
-docker compose run --rm --user root --entrypoint chown assistant -R 10001:10001 /app/data
-# or, on the host: sudo chown -R 10001:10001 data
+docker compose down
+mkdir -p data                        # a fresh install: otherwise Docker creates the folder owned by root
+sudo chown -R 10001:10001 data       # on the host
+echo 'APP_UID=10001' >> .env
+echo 'APP_GID=10001' >> .env
+docker compose up -d --build
 ```
 
-If you would rather run as your own user, put `APP_UID=<your uid>` and `APP_GID=<your gid>` (`id -u`, `id -g`) into `.env` and `chown` the folder to them instead.
+With `APP_UID` set, the `cap_add` block in `docker-compose.yml` is not needed and can be deleted; keep `cap_drop: ALL`. To run as your own user instead of 10001, use the output of `id -u` and `id -g` for `APP_UID`, `APP_GID` and the `chown`. To go back to root, remove the two lines from `.env`. If the bot then fails with `attempt to write a readonly database`, the `chown` step was skipped.
 
 What changes for you:
 
