@@ -42,3 +42,17 @@ def test_no_log_call_prints_message_content():
     risky = re.compile(r"logger\.\w+\([^)]*(text\[|raw\[|body\[|incoming_text)")
     offenders = [str(p) for p in src.rglob("*.py") if risky.search(p.read_text(encoding="utf-8"))]
     assert offenders == []
+
+
+def test_a_missing_encryption_key_stops_with_a_non_zero_exit_code(monkeypatch):
+    import pytest
+
+    from src.crypto import EncryptionKeyError
+
+    def no_key():
+        raise EncryptionKeyError("STOP: the database already holds encrypted secrets")
+
+    monkeypatch.setattr(app_main, "ensure_key", no_key)
+    with pytest.raises(SystemExit) as stop:
+        app_main.run()
+    assert stop.value.code == 1

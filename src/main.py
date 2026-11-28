@@ -59,9 +59,11 @@ async def main() -> None:
 
 
 def run() -> None:
+    # SystemExit is not caught: a refusal to start (no encryption key) must leave a non-zero exit code,
+    # otherwise `restart: unless-stopped` treats it as a clean stop
     try:
         asyncio.run(main())
-    except (KeyboardInterrupt, SystemExit):
+    except KeyboardInterrupt:
         logger.info("Shutdown requested")
 
 
