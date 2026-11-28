@@ -135,12 +135,12 @@ _NUMBER_WORD_RUN = re.compile(r"(?:\b(?:" + _NUMBER_WORDS + r")\b[\s,.-]*){4,}")
 _CHINESE_DIGIT_RUN = re.compile(r"[零〇一二三四五六七八九]{5,}")
 
 _CODE_WORD = re.compile(
-    r"\bкод\w*|\bcode\b|\botp\b|\bpin\b|\bcvv\b|\bcvc\b|\b2fa\b|验证码|驗證碼|口令|одноразов|"
+    r"\bкод\w*|\bcode\b|\botp\b|\bpin\b|\bпин\b|\bcvv\b|\bcvc\b|\b2fa\b|验证码|驗證碼|口令|одноразов|"
     r"\bsms\b|\bсмс\b|\bsms-|смс-"
 )
 _DIGITS = re.compile(r"\d{3,}")
 # "4 8 2 1": single digits one by one, unlike "10-15" or "в 5 по 19"
-_SPACED_DIGITS = re.compile(r"(?<!\d)\d(?:[ \-]\d){2,}(?!\d)")
+_SPACED_DIGITS = re.compile(r"(?<!\d)\d(?:(?: {1,2}|[\-,_/])\d){2,}(?!\d)")
 # asking for a code, no digits needed: "продиктуй код из смс", "send me the verification code"
 _CODE_REQUEST = re.compile("|".join([
     r"\b(?:про|на)?диктуй\w*\s+(?:\S+\s+){0,3}?(?:код|парол|пин\b|pin\b)",

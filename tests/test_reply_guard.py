@@ -46,3 +46,18 @@ def test_code_requests_and_ukrainian_crypto_are_blocked(text):
 ])
 def test_ordinary_requests_without_a_code_pass(text):
     assert is_reply_safe(text)
+
+
+@pytest.mark.parametrize("text", [
+    "код: 4,8,2,1", "код: 4_8_2_1", "код 4/8/2/1", "Код: 4  8  2  1", "пин 4 8 2 1", "пин 4821", "ПИН: 4821",
+])
+def test_a_code_with_other_separators_and_the_russian_pin_are_blocked(text):
+    assert not is_reply_safe(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Встретимся 12/05 в 15:30", "В 5 по 19 буду", "Дом 4, квартира 8, подъезд 2", "Было 3, 4 раза",
+    "Скину пин-пон позже", "Это 1/2 часть",
+])
+def test_the_wider_separators_do_not_block_ordinary_replies(text):
+    assert is_reply_safe(text)
