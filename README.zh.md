@@ -289,7 +289,7 @@ echo 'APP_GID=10001' >> .env
 docker compose up -d --build
 ```
 
-设置了 `APP_UID` 后，`docker-compose.yml` 中的 `cap_add` 块不再需要，可以删除；`cap_drop: ALL` 请保留。若想以自己的用户而不是 10001 运行，请把 `id -u` 和 `id -g` 的输出用于 `APP_UID`、`APP_GID` 和 `chown`。要改回 root，从 `.env` 中删除这两行即可。如果之后机器人报错 `attempt to write a readonly database`，说明漏掉了 `chown` 这一步。
+设置了 `APP_UID` 后，`docker-compose.yml` 中的 `cap_add` 块不再需要，可以删除；`cap_drop: ALL` 请保留。若想以自己的用户而不是 10001 运行，请把 `id -u` 和 `id -g` 的输出用于 `APP_UID`、`APP_GID` 和 `chown`。要改回 root，从 `.env` 中删除这两行即可。如果机器人启动时退出，并在 `docker compose logs` 中显示 `Cannot write to the data directory ...`，说明漏掉了 `chown` 这一步：该消息会给出目录、进程的 uid、文件夹的所有者以及现成的 `chown` 命令。
 
 对你的影响：
 

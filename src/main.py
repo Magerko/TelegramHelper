@@ -8,7 +8,9 @@ from src.core.news import news_scheduler_loop
 from src.core.reminders import reminders_loop
 from src.core.supervisor import supervise
 from src.core.vector_store import vector_store
+from src.config import settings
 from src.crypto import EncryptionKeyError, ensure_key
+from src.data_access import DataDirError, ensure_writable
 from src.db.session import init_db
 from src.userbot.manager import UserbotManager
 
@@ -22,6 +24,13 @@ async def main() -> None:
         format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
     )
     logger.info("Starting TelegramAssistant")
+
+    # before the key and the database: both write into this directory
+    try:
+        ensure_writable(settings.data_dir)
+    except (DataDirError, OSError) as exc:
+        logger.error("%s", exc)
+        raise SystemExit(1) from None
 
     try:
         ensure_key()

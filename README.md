@@ -289,7 +289,7 @@ echo 'APP_GID=10001' >> .env
 docker compose up -d --build
 ```
 
-With `APP_UID` set, the `cap_add` block in `docker-compose.yml` is not needed and can be deleted; keep `cap_drop: ALL`. To run as your own user instead of 10001, use the output of `id -u` and `id -g` for `APP_UID`, `APP_GID` and the `chown`. To go back to root, remove the two lines from `.env`. If the bot then fails with `attempt to write a readonly database`, the `chown` step was skipped.
+With `APP_UID` set, the `cap_add` block in `docker-compose.yml` is not needed and can be deleted; keep `cap_drop: ALL`. To run as your own user instead of 10001, use the output of `id -u` and `id -g` for `APP_UID`, `APP_GID` and the `chown`. To go back to root, remove the two lines from `.env`. If the bot exits at start with `Cannot write to the data directory ...` in `docker compose logs`, the `chown` step was skipped: the message names the directory, the uid the process runs as and the owner of the folder, and gives the exact `chown` command.
 
 What changes for you:
 

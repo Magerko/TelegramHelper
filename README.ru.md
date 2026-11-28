@@ -289,7 +289,7 @@ echo 'APP_GID=10001' >> .env
 docker compose up -d --build
 ```
 
-Когда задан `APP_UID`, блок `cap_add` в `docker-compose.yml` не нужен, его можно удалить; `cap_drop: ALL` оставь. Чтобы запускать от своего пользователя вместо 10001, подставь вывод `id -u` и `id -g` в `APP_UID`, `APP_GID` и в `chown`. Чтобы вернуться к root, удали эти две строки из `.env`. Если после этого бот падает с `attempt to write a readonly database`, значит, шаг с `chown` пропущен.
+Когда задан `APP_UID`, блок `cap_add` в `docker-compose.yml` не нужен, его можно удалить; `cap_drop: ALL` оставь. Чтобы запускать от своего пользователя вместо 10001, подставь вывод `id -u` и `id -g` в `APP_UID`, `APP_GID` и в `chown`. Чтобы вернуться к root, удали эти две строки из `.env`. Если при запуске бот завершается с сообщением `Cannot write to the data directory ...` в `docker compose logs`, значит, шаг с `chown` пропущен: в сообщении указаны каталог, uid процесса и владелец папки, а также готовая команда `chown`.
 
 Что изменится для тебя:
 
