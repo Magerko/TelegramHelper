@@ -106,3 +106,22 @@ async def test_news_digest_keeps_only_links_to_posts_it_was_given(db):
     assert '<a href="https://t.me/ainews/5">real</a>' in text
     assert "<a" in text and text.count("<a ") == 1
     assert "invented (https://t.me/ainews/6)" in text and "fake (https://evil.example)" in text
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("x<y and a>b", "x&lt;y and a&gt;b"),  # looks like a tag, is text
+    ("Ответь <имя>, что <дата> подходит", "Ответь &lt;имя&gt;, что &lt;дата&gt; подходит"),
+    ("x &unknown; y", "x &amp;unknown; y"),  # the ";" stays
+    ("x &#0; y", "x &amp;#0; y"),
+    ("x &#xD800; y", "x &amp;#xD800; y"),
+    ("x &#99999999; y", "x &amp;#99999999; y"),
+    ("x &#65; &#x42;", "x &#65; &#x42;"),  # valid references pass as they are
+    ("<span>a</span><font color=red>b</font>", "ab"),  # real HTML tags are still dropped
+])
+def test_text_that_looks_like_markup_is_kept(raw, expected):
+    assert sanitize_html(raw) == expected
+
+
+def test_a_fake_tag_cannot_smuggle_a_link():
+    out = sanitize_html('<y href="https://evil.example">x</y>', allowed_links={"https://evil.example"})
+    assert "<a" not in out and "&lt;y href=" in out

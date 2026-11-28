@@ -15,6 +15,38 @@ _KEEP_TAGS = {"b", "strong", "i", "em", "u", "s", "strike", "code", "pre",
               "a", "tg-spoiler", "blockquote"}
 _NORMALIZE = {"strong": "b", "em": "i", "strike": "s"}
 _BLOCK_TO_NEWLINE = {"br", "p", "div", "li"}
+# Real HTML elements are dropped; any other "<word ...>" is text that only looks like a tag
+# ("x<y and a>b", "<name>"), and dropping it would eat the words.
+_HTML_TAGS = frozenset("""
+    a abbr acronym address area article aside audio b base bdi bdo big blink blockquote body br button
+    canvas caption center cite code col colgroup data datalist dd del details dfn dialog dir div dl dt em
+    embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup
+    hr html i iframe img input ins kbd label legend li link main map mark marquee math menu meta meter nav
+    nobr noframes noscript object ol optgroup option output p param picture plaintext pre progress q rp rt
+    ruby s samp script search section select slot small source span strike strong style sub summary sup
+    svg table tbody td template textarea tfoot th thead time title tr track tt u ul var video wbr xmp
+    tg-spoiler tg-emoji
+""".split())
+
+# "&name;" that HTML does not know, and "&#n;" that is not a character: the parser would eat the ";"
+# or pass the reference on, and Telegram may reject the message
+_REF = re.compile(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][-.a-zA-Z0-9]*;)")
+
+
+def _bad_codepoint(n: int) -> bool:
+    return n == 0 or 0xD800 <= n <= 0xDFFF or n > 0x10FFFF
+
+
+def _escape_bad_refs(text: str) -> str:
+    def fix(m: re.Match) -> str:
+        body = m.group(1)
+        if body.startswith("#"):
+            n = int(body[2:], 16) if body[1] in "xX" else int(body[1:])
+            return "&amp;" + body if _bad_codepoint(n) else m.group(0)
+        known = html.unescape("&" + body) != "&" + body
+        return m.group(0) if known else "&amp;" + body
+
+    return _REF.sub(fix, text)
 
 
 class _Cleaner(HTMLParser):
@@ -32,6 +64,8 @@ class _Cleaner(HTMLParser):
                 self.parts.append("\n")
             return
         if tag not in _KEEP_TAGS:
+            if tag not in _HTML_TAGS:
+                self.parts.append(html.escape(self.get_starttag_text() or "", quote=False))
             return
         norm = _NORMALIZE.get(tag, tag)
         if norm == "a":
@@ -46,8 +80,18 @@ class _Cleaner(HTMLParser):
         self.parts.append(f"<{norm}>")
         self._open.append((norm, None, False))
 
+    def handle_startendtag(self, tag: str, attrs):
+        if tag.lower() not in _HTML_TAGS:
+            self.parts.append(html.escape(self.get_starttag_text() or "", quote=False))
+            return
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
     def handle_endtag(self, tag: str):
         tag = tag.lower()
+        if tag not in _HTML_TAGS:
+            self.parts.append(f"&lt;/{html.escape(tag, quote=False)}&gt;")
+            return
         if tag in _BLOCK_TO_NEWLINE or tag not in _KEEP_TAGS:
             return
         norm = _NORMALIZE.get(tag, tag)
@@ -106,7 +150,7 @@ def sanitize_html(text: str | None, allowed_links: Iterable[str] = ()) -> str:
 
     cleaner = _Cleaner(frozenset(allowed_links))
     try:
-        cleaner.feed(raw + " ")  # the parser drops a trailing "&x" unless something follows it
+        cleaner.feed(_escape_bad_refs(raw) + " ")  # the parser drops a trailing "&x" unless something follows it
         cleaner.close()
         out = cleaner.result()
     except Exception:
