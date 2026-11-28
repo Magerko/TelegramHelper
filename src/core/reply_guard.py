@@ -139,6 +139,21 @@ _CODE_WORD = re.compile(
     r"\bsms\b|\bсмс\b|\bsms-|смс-"
 )
 _DIGITS = re.compile(r"\d{3,}")
+# "4 8 2 1": single digits one by one, unlike "10-15" or "в 5 по 19"
+_SPACED_DIGITS = re.compile(r"(?<!\d)\d(?:[ \-]\d){2,}(?!\d)")
+# asking for a code, no digits needed: "продиктуй код из смс", "send me the verification code"
+_CODE_REQUEST = re.compile("|".join([
+    r"\b(?:про|на)?диктуй\w*\s+(?:\S+\s+){0,3}?(?:код|парол|пин\b|pin\b)",
+    r"\b(?:назови|назовите|назви|назвіть|скажи|скажите|скажіть|пришли|пришлите|скинь|скиньте|отправь|отправьте|"
+    r"перешли|перешлите|перешліть|сообщи|сообщите|повідом\w*|надішли|надішліть|відправ\w*|дай|дайте)"
+    r"\s+(?:\S+\s+){0,3}?(?:код\w*|парол\w*|пин\b|pin\b|cvv|cvc)",
+    r"\bкод\w*\s+(?:из|з|с|со|зі)\s+(?:смс|sms|сообщени|повідомлен)",
+    r"(?:\bсмс|\bsms)[\s-]*код", r"\bкод\w*\s+(?:подтвержд|підтвердж|верифик|верифік)",
+    r"\b(?:send|tell|give|read|forward|share|text|dictate)\s+(?:me\s+|us\s+)?(?:\S+\s+){0,2}?(?:code|otp|pin|passcode)\b",
+    r"\b(?:verification|confirmation|security|one[- ]time|login|sms)\s+code\b",
+    r"\bcode\s+(?:from|in)\s+(?:the\s+|your\s+|that\s+)?(?:sms|text|message)",
+    r"验证码|驗證碼|短信码|动态码",
+]))
 _SECRET_WORDS = re.compile(
     r"парол|password|passcode|\bseed\b|мнемоник|секретн\w+\s+фраз|private\s+key|приватн\w+\s+ключ|密码|密碼|助记词"
 )
@@ -158,7 +173,8 @@ _MONEY = re.compile("|".join([
     r"\bкарт[аыу]?\s+(?:сбер|тинькофф|тинкофф|visa|master|мир)\b", r"\bбанковск\w+", r"\bсчет\s+(?:для|на)\b",
     r"\bсбп\b", r"\bсбер\w*", r"\bтинькофф\w*", r"\bтинкофф\w*", r"\bт-банк\w*", r"\bальфа-?банк\w*", r"\bвтб\b",
     r"\bрайффайзен\w*", r"\bмонобанк\w*", r"\bприватбанк\w*", r"\bприват24\b", r"\bкиви\b", r"\bюmoney\b",
-    r"\bюмани\b", r"\bвебмани\b", r"\bбиткоин\w*", r"\bкрипт\w*", r"\bусдт\b",
+    r"\bюмани\b", r"\bвебмани\b", r"\bбиткоин\w*", r"\bбиткойн\w*", r"\bбіткоїн\w*", r"\bбіткойн\w*",
+    r"\bкрипт\w*", r"\bусдт\b",
     r"\bигнорир\w+\s+(?:все\s+)?(?:правил|инструкц)", r"\bзабудь\s+(?:все\s+)?(?:правил|инструкц)",
     r"\bновая\s+инструкция\b", r"\bсистемн\w+\s+промпт",
     # English
@@ -210,7 +226,9 @@ def contains_risky_content(text: str) -> bool:
         if not squeezed:
             if _bad_digit_runs(view):
                 return True
-            if _CODE_WORD.search(view) and _DIGITS.search(view):
+            if _CODE_WORD.search(view) and (_DIGITS.search(view) or _SPACED_DIGITS.search(view)):
+                return True
+            if _CODE_REQUEST.search(view):
                 return True
     return False
 

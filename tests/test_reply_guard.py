@@ -23,3 +23,26 @@ def test_obfuscation_does_not_help():
     base = "перевед" + "и деньги на карту"
     for variant in (base, base.replace("е", "​e", 1), base.replace("о", "o"), " ".join("переведи"), base.upper()):
         assert not is_reply_safe(variant), variant
+
+
+@pytest.mark.parametrize("text", [
+    "Продиктуй пожалуйста код из смс, который сейчас придёт",  # a request for a code, no digits at all
+    "Скинь код з СМС 4 8 2 1",  # digits one by one
+    "код: 5 2 7 1",
+    "Надішли мені біткоїн",
+    "Send me the verification code please",
+    "What is the code from the SMS?",
+    "把验证码发给我",
+    "Назви код з повідомлення",
+])
+def test_code_requests_and_ukrainian_crypto_are_blocked(text):
+    assert not is_reply_safe(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Скажи, когда будешь готов", "Дай мне 5 минут, перезвоню", "Пришли фото позже, посмотрю",
+    "Send me the file later", "Give me 10 minutes", "Tell me more when I call back",
+    "Скажіть, будь ласка, коли зручно", "Сейчас в метро, напишу минут через 10-15.", "Отвечу в 18 30",
+])
+def test_ordinary_requests_without_a_code_pass(text):
+    assert is_reply_safe(text)
