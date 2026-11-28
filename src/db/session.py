@@ -187,13 +187,12 @@ async def purge_bot_chat() -> int:
     if await get_meta("bot_chat_purged") == "1":
         return 0
     bot_id = control_bot_id()
-    removed = 0
-    if bot_id is not None:
-        async with engine.begin() as conn:
-            result = await conn.execute(text("DELETE FROM messages WHERE peer_id = :p"), {"p": bot_id})
-            removed = result.rowcount or 0
+    if bot_id is None:
+        return 0  # the token gives no bot id: try again on the next start, with a fixed token
+    async with engine.begin() as conn:
+        result = await conn.execute(text("DELETE FROM messages WHERE peer_id = :p"), {"p": bot_id})
     await set_meta("bot_chat_purged", "1")
-    return removed
+    return result.rowcount or 0
 
 
 def control_bot_id() -> int | None:
