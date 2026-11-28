@@ -102,3 +102,12 @@ def test_agent_cannot_set_a_cooldown_outside_the_range(value, ok):
 
 def test_ranges_are_defined_for_every_numeric_setting():
     assert {"auto_reply_cooldown_min", "auto_reply_daily_per_peer", "auto_reply_daily_total"} <= set(NUMERIC_RANGES)
+
+
+def test_limit_labels_say_24_hours_not_a_calendar_day():
+    from src.i18n import SUPPORTED, t
+
+    for lang in SUPPORTED:
+        for key in ("settings.btn.limit_peer", "settings.btn.limit_total", "settings.auto_reply.limits"):
+            label = t(key, lang, n=3, per_peer=3, total=30)
+            assert "24" in label, (lang, key, label)
