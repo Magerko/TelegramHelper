@@ -54,7 +54,7 @@ class FakeMsg:
         self.downloaded.append(p)
 
 
-async def test_file_is_deleted_after_recognition_and_failures_are_marked(tmp_path, monkeypatch):
+async def test_file_is_deleted_after_recognition_and_only_permanent_failures_are_marked(tmp_path, monkeypatch):
     async def ok(path, **kw):
         assert path.exists()
         return "hello"
@@ -67,7 +67,7 @@ async def test_file_is_deleted_after_recognition_and_failures_are_marked(tmp_pat
         raise RuntimeError("no whisper")
 
     monkeypatch.setattr(chat_service.transcription_service, "transcribe", boom)
-    assert await chat_service._transcribe_media(FakeMsg(), "voice", 5, tmp_path, openai_key=None, mode="local") == ""
+    assert await chat_service._transcribe_media(FakeMsg(), "voice", 5, tmp_path, openai_key=None, mode="local") is None
     assert list(tmp_path.iterdir()) == []  # a failed attempt leaves nothing behind
 
     huge = FakeMsg(size=MAX_VOICE_BYTES + 1)

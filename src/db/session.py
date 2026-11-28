@@ -142,6 +142,7 @@ async def init_db() -> None:
     await _rebuild_fts_if_needed()
     await purge_bot_chat()
     await _clear_legacy_default_text()
+    await _retry_failed_transcripts()
 
 
 async def _rebuild_fts_if_needed() -> None:
@@ -163,6 +164,19 @@ async def _clear_legacy_default_text() -> None:
             text("UPDATE user_settings SET auto_reply_text = '' WHERE auto_reply_text = :legacy"),
             {"legacy": "Сейчас не у телефона, отвечу как только смогу."},
         )
+
+
+async def _retry_failed_transcripts() -> None:
+    """An earlier build stored "" (never transcribe) after any failure, a missing API key included.
+    Which of those markers were permanent is not recorded, so all of them are cleared once: a needless
+    retry costs one download, a wrong marker loses the transcript for good."""
+    if await get_meta("transcript_markers_reset") == "1":
+        return
+    async with engine.begin() as conn:
+        await conn.execute(text(
+            "UPDATE messages SET transcript = NULL WHERE transcript = '' AND kind IN ('voice', 'video_note')"
+        ))
+    await set_meta("transcript_markers_reset", "1")
 
 
 async def purge_bot_chat() -> int:

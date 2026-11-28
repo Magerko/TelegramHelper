@@ -72,7 +72,7 @@ async def _sender_label(msg: TgMessage) -> str | None:
 
 
 async def _has_transcript(owner_id: int, peer_id: int, message_id: int) -> bool:
-    """True when a transcript (or the "" marker of a failed attempt) is already stored."""
+    """True when a transcript (or the "" marker of a message that will never be transcribed) is stored."""
     async with get_session() as session:
         result = await session.execute(
             select(Message.transcript).where(
@@ -83,6 +83,14 @@ async def _has_transcript(owner_id: int, peer_id: int, message_id: int) -> bool:
         return row is not None and row[0] is not None
 
 
+class TranscriptionPass:
+    """One load_chat run. After the first failure that may go away (no API key yet, no Whisper model,
+    network) the rest of the run does not try again: every attempt would download a file for nothing."""
+
+    def __init__(self) -> None:
+        self.failed = False
+
+
 async def _transcribe_media(
     msg: TgMessage,
     kind: str,
@@ -91,9 +99,10 @@ async def _transcribe_media(
     *,
     openai_key: str | None,
     mode: str,
-) -> str:
-    """Returns the transcript, or "" when the message cannot or should not be transcribed.
-    "" is stored so that the same file is not downloaded again on every request."""
+) -> str | None:
+    """Returns the transcript; "" when the message will never be transcribed (too big, too long,
+    nothing recognised), so the file is not downloaded again; None after a failure that may go away
+    (missing key or model, network, API error), so that a later backfill tries again."""
     file = getattr(msg, "file", None)
     if too_big(kind, getattr(file, "size", None), getattr(file, "duration", None)):
         logger.info("skipping transcription of message %s: too big or too long", msg.id)
@@ -107,8 +116,8 @@ async def _transcribe_media(
             target, file_id=file_id, mode=mode, openai_key=openai_key,
         )) or ""
     except Exception:
-        logger.exception("transcription failed for msg %s", msg.id)
-        return ""
+        logger.exception("transcription failed for msg %s, will retry later", msg.id)
+        return None
     finally:
         if target is not None:
             target.unlink(missing_ok=True)
@@ -124,6 +133,7 @@ async def _process_one(
     parse_docs: bool,
     openai_key: str | None,
     transcription_mode: str,
+    transcription_pass: TranscriptionPass | None = None,
 ) -> None:
     kind = _classify(msg)
     peer_id = _peer_id_from_message(msg)
@@ -134,10 +144,16 @@ async def _process_one(
     transcript: str | None = None
     extracted: str | None = None
 
-    if kind in TRANSCRIBED_KINDS and transcribe and not await _has_transcript(owner.id, peer_id, msg.id):
+    retry_later = transcription_pass is not None and transcription_pass.failed
+    if (
+        kind in TRANSCRIBED_KINDS and transcribe and not retry_later
+        and not await _has_transcript(owner.id, peer_id, msg.id)
+    ):
         transcript = await _transcribe_media(
             msg, kind, peer_id, media_root, openai_key=openai_key, mode=transcription_mode,
         )
+        if transcript is None and transcription_pass is not None:
+            transcription_pass.failed = True
 
     elif kind == "document" and parse_docs:
         suffix = document_suffix(getattr(msg.file, "name", None))
@@ -222,6 +238,7 @@ async def load_chat(
             if last_id:
                 iter_kwargs = {"min_id": last_id, "limit": None}
 
+    run = TranscriptionPass()
     async for msg in client.iter_messages(entity, **iter_kwargs):
         await _process_one(
             client,
@@ -232,9 +249,10 @@ async def load_chat(
             parse_docs=parse_docs,
             openai_key=openai_key,
             transcription_mode=transcription_mode,
+            transcription_pass=run,
         )
 
-    if transcribe:
+    if transcribe and not run.failed:
         await _backfill_transcripts(
             client, owner.id, peer_id,
             limit=limit, media_root=media_root,
@@ -285,6 +303,10 @@ async def _backfill_transcripts(
         transcript = await _transcribe_media(
             tg_msg, m.kind, peer_id, media_root, openai_key=openai_key, mode=transcription_mode,
         )
+        if transcript is None:
+            # the transcriber itself is failing: leave the rest NULL for the next backfill
+            logger.warning("backfill stopped after a transcription failure in peer %s", peer_id)
+            return
         async with get_session() as session:
             await upsert_message(
                 session,
