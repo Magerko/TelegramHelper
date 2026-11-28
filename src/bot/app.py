@@ -8,7 +8,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from src.bot.commands import register_commands
 from src.bot.errors import router as errors_router
 from src.bot.setting_confirm import router as setting_confirm_router
-from src.bot.middleware import LanguageMiddleware
+from src.bot.middleware import ForwardedCommandMiddleware, LanguageMiddleware
 from src.bot.handlers import (
     catchup_cmd,
     chat_cmd,
@@ -43,13 +43,12 @@ def create_bot() -> Bot:
     return bot
 
 
-async def run_bot(userbot_manager: UserbotManager, bot: Bot | None = None) -> None:
-    bot = bot or create_bot()
-
+def build_dispatcher(userbot_manager: UserbotManager) -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage())
 
     dp["userbot_manager"] = userbot_manager
     dp.message.outer_middleware(LanguageMiddleware())
+    dp.message.outer_middleware(ForwardedCommandMiddleware())  # after LanguageMiddleware: needs `lang`
     dp.callback_query.outer_middleware(LanguageMiddleware())
 
     dp.include_router(errors_router)
@@ -69,6 +68,12 @@ async def run_bot(userbot_manager: UserbotManager, bot: Bot | None = None) -> No
     dp.include_router(news_topics.router)
     # ВАЖНО: free_text — самым последним, чтобы команды и FSM перехватили текст раньше
     dp.include_router(free_text.router)
+    return dp
+
+
+async def run_bot(userbot_manager: UserbotManager, bot: Bot | None = None) -> None:
+    bot = bot or create_bot()
+    dp = build_dispatcher(userbot_manager)
 
     me = await bot.get_me()
     logger.info("Control bot started as @%s", me.username)
