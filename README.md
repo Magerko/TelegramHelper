@@ -234,7 +234,7 @@ Any setting can also be changed in conversation: "digest at 7 am", "turn the new
 
 - **Template mode (default).** The same text, written by you, is sent while you are offline. This is the safe choice.
 - **Smart mode.** An LLM writes a short reply in your style. It is sent **only** to your Telegram contacts (or only to people you allowed with `/smart_allow`, depending on the setting); everybody else gets the template. What the other person writes is passed to the model strictly as data between markers, and the reply is checked before sending: replies containing links, @mentions, card or account numbers, codes, or money requests are never sent as is; the template goes out instead.
-- **Limits and confirmations.** There is a cooldown per contact (1 minute to 7 days) and a daily cap, per contact and overall (defaults: 3 and 30; both in `/settings`). Smart replies must not promise, agree or confirm anything in your name; they may only say that you are not available now. A change of a sensitive setting (auto-reply on/off, mode, text, scope; LLM provider; transcription mode; archive) requested through the chat with the agent is applied only after you press a button, and a template containing a link or payment details asks for an extra confirmation.
+- **Limits and confirmations.** There is a cooldown per contact (1 minute to 7 days) and a cap for any 24 hours (a sliding window, not a calendar day), per contact and overall (defaults: 3 and 30; both in `/settings`). Smart replies must not promise, agree or confirm anything in your name; they may only say that you are not available now. A change of a sensitive setting (auto-reply on/off, mode, text, scope; LLM provider; transcription mode; archive) requested through the chat with the agent is applied only after you press a button, and a template containing a link or payment details asks for an extra confirmation.
 - A message **forwarded** to the bot is only retold, never executed as a command.
 
 ---
@@ -298,7 +298,7 @@ What changes for you:
 - The vector index layout changed (point ids are now UUIDs derived from the user, chat and message). On the first start the old Qdrant collection is dropped and the "indexed" flags are reset; run `/index <name>` again for the chats you want in semantic search. Full-text search is not affected.
 - Auto-reply stays in the mode you had, but *smart* replies now go only to your Telegram contacts or to people from `/smart_allow`; for others the template is sent.
 - The auto-reply cooldown from `/settings` is now actually used (it used to be fixed at 30 minutes).
-- Auto-replies are now also capped per day (3 per contact, 30 overall by default), and the default template follows the interface language.
+- Auto-replies are now also capped for any 24 hours (3 per contact, 30 overall by default), and the default template follows the interface language.
 - Changes to sensitive settings that come from the chat with the agent now need a button press; forwarded messages are only retold.
 - Search now treats "е" and "ё" alike and no longer fails on hyphens; the full-text index is rebuilt once at the first start (it can take a moment on a large database).
 - Messages of your chat with the control bot, saved by older versions, are deleted from the database at the first start.
