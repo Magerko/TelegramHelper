@@ -98,6 +98,7 @@ _NEW_COLUMNS: list[tuple[str, str, str]] = [
     ("user_settings", "auto_reply_daily_total", "INTEGER NOT NULL DEFAULT 30"),
     # actions made before this column have no nonce, so their old buttons never match
     ("pending_actions", "nonce", "VARCHAR(32) NOT NULL DEFAULT ''"),
+    ("messages", "transcript_failures", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

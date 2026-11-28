@@ -141,6 +141,8 @@ class Message(Base):
     media_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # для документов
     indexed_in_vector: Mapped[bool] = mapped_column(Boolean, default=False)
+    # failed attempts to recognise this very file; at TRANSCRIBE_ATTEMPTS the transcript becomes "" (give up)
+    transcript_failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class Commitment(Base):

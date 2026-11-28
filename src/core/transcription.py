@@ -10,6 +10,10 @@ from src.db.session import get_session
 logger = logging.getLogger(__name__)
 
 
+class TranscriptionUnavailable(Exception):
+    """The service as a whole cannot work now (no key, no model, network, API refuses): not the file's fault."""
+
+
 class TranscriptionService:
     """Локальный faster-whisper / OpenAI Whisper API / hybrid (local с fallback в API)."""
 
@@ -28,7 +32,10 @@ class TranscriptionService:
                 def _load() -> object:
                     return WhisperModel(self._model_size, device="auto", compute_type="auto")
 
-                self._model = await asyncio.to_thread(_load)
+                try:
+                    self._model = await asyncio.to_thread(_load)
+                except Exception as exc:
+                    raise TranscriptionUnavailable(f"local model is not available: {exc}") from exc
         return self._model
 
     async def _transcribe_local(self, path: Path, language: str | None) -> str:
@@ -41,15 +48,22 @@ class TranscriptionService:
         return await asyncio.wait_for(asyncio.to_thread(_run), timeout=LOCAL_TRANSCRIBE_TIMEOUT_SECONDS)
 
     async def _transcribe_api(self, path: Path, openai_key: str, language: str | None) -> str:
-        from openai import AsyncOpenAI
+        import openai
 
-        client = AsyncOpenAI(api_key=openai_key, timeout=WHISPER_API_TIMEOUT_SECONDS, max_retries=1)
-        with path.open("rb") as f:
-            resp = await client.audio.transcriptions.create(
-                model="whisper-1",
-                file=f,
-                language=language,
-            )
+        client = openai.AsyncOpenAI(api_key=openai_key, timeout=WHISPER_API_TIMEOUT_SECONDS, max_retries=1)
+        try:
+            with path.open("rb") as f:
+                resp = await client.audio.transcriptions.create(
+                    model="whisper-1",
+                    file=f,
+                    language=language,
+                )
+        except (
+            openai.APIConnectionError, openai.AuthenticationError, openai.PermissionDeniedError,
+            openai.RateLimitError, openai.InternalServerError,
+        ) as exc:
+            # a 400 (unreadable file) is not in this list: that one is the file's problem
+            raise TranscriptionUnavailable(f"OpenAI API: {exc}") from exc
         return resp.text
 
     async def transcribe(
@@ -71,7 +85,7 @@ class TranscriptionService:
         text = ""
         if mode == "api":
             if not openai_key:
-                raise ValueError("OpenAI API key required for transcription mode='api'")
+                raise TranscriptionUnavailable("OpenAI API key required for transcription mode='api'")
             text = await self._transcribe_api(path, openai_key, language)
         elif mode == "local":
             text = await self._transcribe_local(path, language)

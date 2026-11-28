@@ -47,3 +47,13 @@ async def test_sqlite_runs_in_wal_mode_with_busy_timeout(db):
     async with engine.connect() as conn:
         assert (await conn.execute(text("PRAGMA journal_mode"))).scalar_one() == "wal"
         assert (await conn.execute(text("PRAGMA busy_timeout"))).scalar_one() >= 5000
+
+
+async def test_a_base_from_before_the_failure_counter_gets_the_column(db):
+    async with engine.begin() as conn:
+        await conn.execute(text("DROP TRIGGER IF EXISTS messages_fts_au"))
+        await conn.execute(text("ALTER TABLE messages DROP COLUMN transcript_failures"))
+    await init_db()
+    async with engine.connect() as conn:
+        cols = {row[1] for row in await conn.execute(text("PRAGMA table_info(messages)"))}
+    assert "transcript_failures" in cols

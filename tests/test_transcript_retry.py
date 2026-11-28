@@ -8,6 +8,7 @@ from sqlalchemy import select, text
 
 from src.core import chat_service
 from src.core.media_safety import MAX_VOICE_BYTES
+from src.core.transcription import TranscriptionUnavailable
 from src.db.models import Message
 from src.db.repo import get_or_create_user, upsert_message
 from src.db.session import engine, get_session, init_db
@@ -76,7 +77,7 @@ async def test_a_missing_key_leaves_voices_pending_and_they_are_transcribed_once
     await _store_untranscribed(owner, voices)
 
     async def no_key(path, **kw):
-        raise ValueError("OpenAI API key required for transcription mode='api'")
+        raise TranscriptionUnavailable("OpenAI API key required for transcription mode='api'")
 
     monkeypatch.setattr(chat_service.transcription_service, "transcribe", no_key)
     await _backfill(Client(voices), owner, tmp_path)
@@ -116,7 +117,7 @@ async def test_load_chat_stops_trying_after_the_first_failure_in_a_run(db, tmp_p
 
     async def broken(path, **kw):
         calls.append(path.name)
-        raise RuntimeError("whisper model is not downloaded")
+        raise TranscriptionUnavailable("whisper model is not downloaded")
 
     monkeypatch.setattr(chat_service.transcription_service, "transcribe", broken)
     run = chat_service.TranscriptionPass()
@@ -147,3 +148,79 @@ async def test_markers_left_by_the_old_build_are_cleared_once(db):
         await upsert_message(session, message_id=1, kind="voice", transcript="", **common)
     await init_db()
     assert (await _transcripts())[1] == ""
+
+
+async def _failures():
+    async with get_session() as session:
+        rows = await session.execute(
+            select(Message.message_id, Message.transcript_failures).where(Message.peer_id == PEER).order_by(Message.message_id)
+        )
+        return dict(rows.all())
+
+
+async def test_a_file_that_never_reads_is_given_up_after_three_attempts_and_blocks_nobody(db, tmp_path, monkeypatch):
+    owner = await _owner()
+    voices = [Voice(i) for i in (1, 2, 3, 9)]
+    await _store_untranscribed(owner, voices)
+    attempts = []
+
+    async def one_bad_file(path, file_id=None, **kw):
+        attempts.append(file_id)
+        if file_id == "fid9":
+            raise RuntimeError("corrupt ogg")
+        return f"ok {file_id}"
+
+    monkeypatch.setattr(chat_service.transcription_service, "transcribe", one_bad_file)
+    client = Client(voices)
+    await _backfill(client, owner, tmp_path)
+    assert await _transcripts() == {1: "ok fid1", 2: "ok fid2", 3: "ok fid3", 9: None}
+    assert (await _failures())[9] == 1
+
+    await _backfill(client, owner, tmp_path)
+    assert (await _transcripts())[9] is None and (await _failures())[9] == 2
+    await _backfill(client, owner, tmp_path)
+    assert (await _transcripts())[9] == ""
+
+    attempts.clear()
+    await _backfill(client, owner, tmp_path)
+    assert attempts == []  # marked: not downloaded or recognised again
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_an_unavailable_service_does_not_count_against_the_file(db, tmp_path, monkeypatch):
+    owner = await _owner()
+    voices = [Voice(1)]
+    await _store_untranscribed(owner, voices)
+
+    async def down(path, **kw):
+        raise TranscriptionUnavailable("network")
+
+    monkeypatch.setattr(chat_service.transcription_service, "transcribe", down)
+    for _ in range(5):
+        await _backfill(Client(voices), owner, tmp_path)
+    assert await _transcripts() == {1: None} and await _failures() == {1: 0}
+
+
+async def test_load_chat_run_goes_on_after_a_bad_file_and_counts_it_once(db, tmp_path, monkeypatch):
+    owner = await _owner()
+    voices = [Voice(i) for i in (1, 2, 3)]
+    calls = []
+
+    async def second_is_bad(path, file_id=None, **kw):
+        calls.append(file_id)
+        if file_id == "fid2":
+            raise RuntimeError("corrupt")
+        return "ok"
+
+    monkeypatch.setattr(chat_service.transcription_service, "transcribe", second_is_bad)
+    run = chat_service.TranscriptionPass()
+    for v in voices:
+        await chat_service._process_one(None, owner, v, media_root=tmp_path, transcribe=True, parse_docs=False,
+                                        openai_key=None, transcription_mode="local", transcription_pass=run)
+    await chat_service._backfill_transcripts(Client(voices), owner.id, PEER, limit=50, media_root=tmp_path,
+                                             openai_key=None, transcription_mode="local", skip_ids=run.tried)
+
+    assert not run.failed
+    assert calls == ["fid1", "fid2", "fid3"]
+    assert await _transcripts() == {1: "ok", 2: None, 3: "ok"}
+    assert (await _failures())[2] == 1

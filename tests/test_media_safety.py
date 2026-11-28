@@ -60,18 +60,18 @@ async def test_file_is_deleted_after_recognition_and_only_permanent_failures_are
         return "hello"
 
     monkeypatch.setattr(chat_service.transcription_service, "transcribe", ok)
-    assert await chat_service._transcribe_media(FakeMsg(), "voice", 5, tmp_path, openai_key=None, mode="local") == "hello"
+    assert (await chat_service._transcribe_media(FakeMsg(), "voice", 5, tmp_path, openai_key=None, mode="local")).transcript == "hello"
     assert list(tmp_path.iterdir()) == []
 
     async def boom(path, **kw):
         raise RuntimeError("no whisper")
 
     monkeypatch.setattr(chat_service.transcription_service, "transcribe", boom)
-    assert await chat_service._transcribe_media(FakeMsg(), "voice", 5, tmp_path, openai_key=None, mode="local") is None
+    assert (await chat_service._transcribe_media(FakeMsg(), "voice", 5, tmp_path, openai_key=None, mode="local")).file_failed
     assert list(tmp_path.iterdir()) == []  # a failed attempt leaves nothing behind
 
     huge = FakeMsg(size=MAX_VOICE_BYTES + 1)
-    assert await chat_service._transcribe_media(huge, "voice", 5, tmp_path, openai_key=None, mode="local") == ""
+    assert (await chat_service._transcribe_media(huge, "voice", 5, tmp_path, openai_key=None, mode="local")).transcript == ""
     assert huge.downloaded == []  # never downloaded
 
 

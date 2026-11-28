@@ -1,11 +1,12 @@
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from telethon import TelegramClient
 from telethon.tl.custom import Message as TgMessage
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.config import settings as app_settings
 from src.core.documents import extract_text
@@ -16,7 +17,7 @@ from src.core.media_safety import (
     media_target,
     too_big,
 )
-from src.core.transcription import transcription_service
+from src.core.transcription import TranscriptionUnavailable, transcription_service
 from src.db.models import Message, User, UserSettings
 from src.db.repo import (
     fetch_chat_messages,
@@ -28,6 +29,9 @@ from src.db.session import control_bot_id, get_session
 
 
 logger = logging.getLogger(__name__)
+
+# a file that fails this many times in a row stops being retried (and stops being downloaded again)
+TRANSCRIBE_ATTEMPTS = 3
 
 
 def _media_dir(owner_telegram_id: int) -> Path:
@@ -83,12 +87,20 @@ async def _has_transcript(owner_id: int, peer_id: int, message_id: int) -> bool:
         return row is not None and row[0] is not None
 
 
+@dataclass
+class TranscribeOutcome:
+    transcript: str | None = None  # "" = never transcribe this message; None = nothing stored yet
+    unavailable: bool = False  # the service is down: stop the pass, do not count it against the file
+    file_failed: bool = False  # this file could not be read: count it, go on to the next message
+
+
 class TranscriptionPass:
-    """One load_chat run. After the first failure that may go away (no API key yet, no Whisper model,
+    """One load_chat run. After the service turns out to be unavailable (no API key yet, no Whisper model,
     network) the rest of the run does not try again: every attempt would download a file for nothing."""
 
     def __init__(self) -> None:
         self.failed = False
+        self.tried: set[int] = set()  # messages already attempted, so the backfill does not count them twice
 
 
 async def _transcribe_media(
@@ -99,28 +111,48 @@ async def _transcribe_media(
     *,
     openai_key: str | None,
     mode: str,
-) -> str | None:
-    """Returns the transcript; "" when the message will never be transcribed (too big, too long,
-    nothing recognised), so the file is not downloaded again; None after a failure that may go away
-    (missing key or model, network, API error), so that a later backfill tries again."""
+) -> TranscribeOutcome:
+    """Transcript "" in the outcome: the message will never be transcribed (too big, too long, nothing
+    recognised), so the file is not downloaded again. A failure is either "unavailable" (missing key or
+    model, network, API refusal: a later backfill tries again) or "file_failed" (the decoder or the
+    recogniser choked on this file: counted, see _register_file_failure)."""
     file = getattr(msg, "file", None)
     if too_big(kind, getattr(file, "size", None), getattr(file, "duration", None)):
         logger.info("skipping transcription of message %s: too big or too long", msg.id)
-        return ""
+        return TranscribeOutcome("")
     target = None
     try:
         target = media_target(media_root, peer_id, msg.id, media_suffix(kind))
         await msg.download_media(file=str(target))
         file_id = str(getattr(file, "id", None) or f"{peer_id}:{msg.id}")
-        return (await transcription_service.transcribe(
+        text = await transcription_service.transcribe(
             target, file_id=file_id, mode=mode, openai_key=openai_key,
-        )) or ""
+        )
+        return TranscribeOutcome(text or "")
+    except TranscriptionUnavailable:
+        logger.exception("transcription is unavailable (message %s), will retry later", msg.id)
+        return TranscribeOutcome(unavailable=True)
     except Exception:
         logger.exception("transcription failed for msg %s, will retry later", msg.id)
-        return None
+        return TranscribeOutcome(file_failed=True)
     finally:
         if target is not None:
             target.unlink(missing_ok=True)
+
+
+async def _register_file_failure(owner_id: int, peer_id: int, message_id: int) -> None:
+    """Counts one more failure on this message; the third in a row marks it "" so it stops blocking the rest."""
+    same = (Message.user_id == owner_id, Message.peer_id == peer_id, Message.message_id == message_id)
+    async with get_session() as session:
+        await session.execute(
+            update(Message).where(*same).values(transcript_failures=Message.transcript_failures + 1)
+        )
+        failures = (await session.execute(select(Message.transcript_failures).where(*same))).scalar_one_or_none() or 0
+        if failures >= TRANSCRIBE_ATTEMPTS:
+            logger.warning("message %s in peer %s failed %d times, it will not be transcribed", message_id, peer_id, failures)
+            await session.execute(
+                update(Message).where(*same, Message.transcript.is_(None)).values(transcript="")
+            )
 
 
 async def _process_one(
@@ -143,17 +175,21 @@ async def _process_one(
     text = msg.text or msg.message or None
     transcript: str | None = None
     extracted: str | None = None
+    file_failed = False
 
     retry_later = transcription_pass is not None and transcription_pass.failed
     if (
         kind in TRANSCRIBED_KINDS and transcribe and not retry_later
         and not await _has_transcript(owner.id, peer_id, msg.id)
     ):
-        transcript = await _transcribe_media(
+        outcome = await _transcribe_media(
             msg, kind, peer_id, media_root, openai_key=openai_key, mode=transcription_mode,
         )
-        if transcript is None and transcription_pass is not None:
-            transcription_pass.failed = True
+        transcript = outcome.transcript
+        file_failed = outcome.file_failed
+        if transcription_pass is not None:
+            transcription_pass.tried.add(msg.id)
+            transcription_pass.failed = transcription_pass.failed or outcome.unavailable
 
     elif kind == "document" and parse_docs:
         suffix = document_suffix(getattr(msg.file, "name", None))
@@ -185,6 +221,8 @@ async def _process_one(
             media_path=None,
             extracted_text=extracted,
         )
+    if file_failed:
+        await _register_file_failure(owner.id, peer_id, msg.id)
 
 
 async def _last_cached_message_id(owner_id: int, peer_id: int) -> int:
@@ -256,7 +294,7 @@ async def load_chat(
         await _backfill_transcripts(
             client, owner.id, peer_id,
             limit=limit, media_root=media_root,
-            openai_key=openai_key, transcription_mode=transcription_mode,
+            openai_key=openai_key, transcription_mode=transcription_mode, skip_ids=run.tried,
         )
 
     async with get_session() as session:
@@ -273,6 +311,7 @@ async def _backfill_transcripts(
     media_root: Path,
     openai_key: str | None,
     transcription_mode: str,
+    skip_ids: frozenset[int] | set[int] = frozenset(),
 ) -> None:
     # mirror кладёт voice/audio без transcript — здесь догоняем транскрипцию ленически
     async with get_session() as session:
@@ -293,6 +332,8 @@ async def _backfill_transcripts(
         return
 
     for m in pending:
+        if m.message_id in skip_ids:
+            continue
         try:
             tg_msg = await client.get_messages(peer_id, ids=m.message_id)
         except Exception:
@@ -300,13 +341,17 @@ async def _backfill_transcripts(
             continue
         if tg_msg is None:
             continue
-        transcript = await _transcribe_media(
+        outcome = await _transcribe_media(
             tg_msg, m.kind, peer_id, media_root, openai_key=openai_key, mode=transcription_mode,
         )
-        if transcript is None:
-            # the transcriber itself is failing: leave the rest NULL for the next backfill
-            logger.warning("backfill stopped after a transcription failure in peer %s", peer_id)
+        if outcome.unavailable:
+            # the service itself is down: leave the rest NULL for the next backfill
+            logger.warning("backfill stopped, transcription is unavailable (peer %s)", peer_id)
             return
+        if outcome.file_failed:
+            await _register_file_failure(owner_id, peer_id, m.message_id)
+            continue
+        transcript = outcome.transcript
         async with get_session() as session:
             await upsert_message(
                 session,
