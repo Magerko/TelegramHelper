@@ -149,6 +149,10 @@ async def init_db() -> None:
 
 async def _rebuild_fts_if_needed() -> None:
     """Rows indexed before the fold was introduced still hold "ё"; reindex them once."""
+    # The index now holds folded text, unlike its content table, so the stock FTS5 maintenance commands
+    # are wrong for it: 'integrity-check' reports "database disk image is malformed" on a healthy base,
+    # and 'rebuild' would index the raw text again and break "е"/"ё" search. Re-run this function
+    # (delete the fts_fold key from app_meta and restart) instead of 'rebuild'.
     if await get_meta("fts_fold") == _FTS_FOLD_VERSION:
         return
     async with engine.begin() as conn:

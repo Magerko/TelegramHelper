@@ -126,3 +126,12 @@ async def test_a_wrong_2fa_password_is_deleted_from_the_chat_too():
 
     message.delete.assert_awaited_once()
     assert await state.get_state() == LoginStates.password_2fa.state  # may try again
+
+
+async def test_the_qr_picture_is_deleted_when_waiting_fails(db):
+    qr, manager, state, callback = await _setup([ConnectionError("network is down")])
+
+    await cb_method_qr(callback, state, manager, "en")
+
+    callback.message.answer_photo.return_value.delete.assert_awaited()
+    assert await state.get_state() is None

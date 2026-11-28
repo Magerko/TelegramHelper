@@ -173,6 +173,10 @@ async def cb_method_qr(
             await callback.message.answer(t("login.ask_2fa", lang))
             return
         except Exception:
+            try:
+                await sent.delete()  # a login QR must not stay in the chat, whatever went wrong
+            except Exception:
+                pass
             if userbot_manager.get_pending(tg_id) is None:
                 return  # cancelled: the client was disconnected under us
             logger.exception("qr wait failed")
