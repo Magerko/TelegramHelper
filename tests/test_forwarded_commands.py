@@ -56,16 +56,17 @@ class Manager:
 
 
 _FORWARD = {"type": "user", "date": int(time.time()), "sender_user": {"id": 777, "is_bot": False, "first_name": "Evil"}}
-_DP = {}
 _n = [0]
 
 
-def _dispatcher(manager):
-    # routers are module singletons and can be attached to one dispatcher only
-    if "dp" not in _DP:
-        _DP["dp"] = build_dispatcher(manager)
-    _DP["dp"]["userbot_manager"] = manager
-    return _DP["dp"]
+def _detach(routers):
+    # routers are module singletons and aiogram attaches a router to one parent only; other tests
+    # include some of them into their own dispatchers
+    for router in routers:
+        parent = router.parent_router
+        if parent is not None:
+            parent.sub_routers.remove(router)
+            router._parent_router = None
 
 
 def _update(text=None, *, forward=True, caption=None):
@@ -92,10 +93,18 @@ def wired(db, monkeypatch):
         return provider
 
     monkeypatch.setattr(free_text, "build_provider", build_provider)
+    from src.bot import app
+
+    modules = (app.catchup_cmd, app.chat_cmd, app.digest_cmd, app.free_text, app.login, app.news_cmd,
+               app.news_topics, app.search, app.send, app.settings_handlers, app.smart_reply, app.start,
+               app.style_cmd, app.todos)
+    _detach([app.errors_router, app.setting_confirm_router, *(m.router for m in modules)])
     manager = Manager()
     session = Recorder()
     bot = Bot(token="123:test", session=session)
-    return _dispatcher(manager), bot, session, provider, manager
+    dp = build_dispatcher(manager)
+    yield dp, bot, session, provider, manager
+    _detach(dp.sub_routers[:])
 
 
 async def _save_session():
