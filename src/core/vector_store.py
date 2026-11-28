@@ -80,6 +80,27 @@ class VectorStore:
             COLLECTION,
             vectors_config=qmodels.VectorParams(size=dim, distance=qmodels.Distance.COSINE),
         )
+        if self._client.count(COLLECTION, exact=True).count:
+            # the old storage file survived the drop and was loaded back: empty it, slow but certain
+            logger.warning("Qdrant collection %s came back with old points after a drop; deleting them", COLLECTION)
+            self._client.delete(
+                COLLECTION, points_selector=qmodels.FilterSelector(filter=qmodels.Filter()), wait=True,
+            )
+
+    def _drop(self) -> None:
+        # Embedded Qdrant deletes a collection with rmtree(ignore_errors=True) while its storage.sqlite is
+        # still open; on Windows the file stays and the next create_collection loads the old points into
+        # the new collection. I close that file first. This reaches into qdrant-client internals, so when
+        # they change it does nothing and _create cleans up instead.
+        local = getattr(self._client, "_client", None)
+        collection = getattr(local, "collections", {}).get(COLLECTION)
+        close = getattr(collection, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                logger.exception("could not close the local storage of %s", COLLECTION)
+        self._client.delete_collection(COLLECTION)
 
     async def ensure_schema(self) -> None:
         """Run once at startup: rebuilds the index when it was written by an older layout."""
@@ -89,7 +110,7 @@ class VectorStore:
             if stored != str(INDEX_SCHEMA_VERSION):
                 if dim is not None:
                     logger.warning("Vector index schema %s -> %s: dropping collection", stored, INDEX_SCHEMA_VERSION)
-                    await asyncio.to_thread(self._client.delete_collection, COLLECTION)
+                    await asyncio.to_thread(self._drop)
                     dim = None
                 n = await reset_indexed_flags()
                 if n:
@@ -116,7 +137,7 @@ class VectorStore:
                         "Recreating Qdrant collection %s: dim %s -> %d, embedding model %s -> %s",
                         COLLECTION, actual, dim, stored, signature,
                     )
-                    await asyncio.to_thread(self._client.delete_collection, COLLECTION)
+                    await asyncio.to_thread(self._drop)
                 await asyncio.to_thread(self._create, dim)
                 # flags describe the old collection; without this /index would skip everything
                 await reset_indexed_flags()
