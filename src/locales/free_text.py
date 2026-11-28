@@ -109,6 +109,12 @@ MESSAGES = {
     "ft.listening": {"en": "🎙 Listening… (transcribing)", "ru": "🎙 Слушаю… (транскрибирую)", "uk": "🎙 Слухаю… (транскрибую)", "zh": "🎙 正在听…（转录中）"},
     "ft.voice_failed": {"en": "❌ Could not recognize the voice message.", "ru": "❌ Не удалось распознать голосовое.", "uk": "❌ Не вдалося розпізнати голосове.", "zh": "❌ 无法识别这条语音。"},
     "ft.voice_empty": {"en": "I heard no speech in this message.", "ru": "Не услышал текста в этом сообщении.", "uk": "Не почув тексту в цьому повідомленні.", "zh": "这条消息里没有听到语音内容。"},
+    "ft.voice_too_big": {
+        "en": "This recording is too large or too long to transcribe (limit: 25 MB and 15 minutes).",
+        "ru": "Эта запись слишком большая или длинная для расшифровки (предел: 25 МБ и 15 минут).",
+        "uk": "Цей запис завеликий або задовгий для розшифрування (межа: 25 МБ і 15 хвилин).",
+        "zh": "这段录音太大或太长，无法转录（上限：25 MB、15 分钟）。",
+    },
     "ft.heard": {"en": "🎙 <i>Heard:</i> {text}", "ru": "🎙 <i>Услышал:</i> {text}", "uk": "🎙 <i>Почув:</i> {text}", "zh": "🎙 <i>听到：</i>{text}"},
 
     # ---- reminders ----

@@ -18,6 +18,7 @@ from src.core.setting_limits import NUMERIC_RANGES, in_range
 from src.core.chat_service import load_chat
 from src.core.commitment_extractor import extract_and_save_commitments
 from src.core.contact_resolver import resolve
+from src.core.media_safety import too_big
 from src.core.news import build_news_digest
 from src.core.summarizer import catchup, draft_reply, summarize_chat
 from src.core import conversation_context as ctx_store
@@ -631,6 +632,11 @@ async def free_voice(
         mode = owner.settings.transcription_mode
         openai_key = await get_api_key(session, owner, "openai")
 
+    # the same limits as for chats: a forwarded recording may be somebody else's hour-long file
+    if too_big("voice", media.file_size, media.duration):
+        await message.answer(t("ft.voice_too_big", lang))
+        return
+
     media_dir = app_settings.data_dir / "media" / "control_bot"
     media_dir.mkdir(parents=True, exist_ok=True)
     target = media_dir / f"{message.message_id}_{media.file_unique_id}.ogg"
@@ -651,6 +657,8 @@ async def free_voice(
         except Exception:
             pass
         return
+    finally:
+        target.unlink(missing_ok=True)
 
     text = (text or "").strip()
     if not text:
